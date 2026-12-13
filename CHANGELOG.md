@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.8.0
+
+- New dashboards **NOC — Internet Circuits** (`noc-internet`) and **NOC — WAN Circuits** (`noc-wan`): peaks first, nothing mirrored.
+- `install.sh --circuits` creates/updates only these two. No other dashboard changed.
+
 ## 2.7.0
 
 - New dashboard **NOC — Traffic Wall** (uid `noc-traffic-wall`): inbound/outbound only, one long page, a block per device.

@@ -136,6 +136,7 @@ test('NOC dashboards are dynamic: no device, host, item, interface or LAB id; De
     for (const h of LABHOSTS) assert.ok(!txt.includes(h), `${d.file}: LAB name ${h}`);
     assert.ok(!Object.keys(LABIDS).some((id) => txt.includes(`"${id}"`)), `${d.file}: LAB item id`);
     const vars = Object.fromEntries(d.dashboard.templating.list.map((v) => [v.name, v]));
+    if (['noc-internet', 'noc-wan'].includes(d.dashboard.uid)) continue;   // circuit dashboards: chosen by interface description, no Device Type
     assert.equal(vars.devtype.type, 'custom'); assert.match(vars.devtype.query, /^All : @@NOCQ_ALL@@,Router : @@NOCQ_ROUTER@@,Switch : @@NOCQ_SWITCH@@,Firewall : @@NOCQ_FIREWALL@@$/);
     if (vars.device) assert.deepEqual([vars.device.query.queryType, vars.device.query.group, vars.device.refresh], ['host', '${devtype:raw}', 1], 'Device = Zabbix hosts of the type, refreshed on load');
     if (vars.interface) {
@@ -199,7 +200,7 @@ test('NOC — Command Center: new uid in the NOC folder, multi-device selection,
   const cc = repoDashboards().find((d) => d.dashboard.uid === 'noc-command-center');
   assert.ok(cc, 'dashboards/noc/noc-command-center.json'); assert.equal(cc.folderDir, 'noc');
   const others = repoDashboards().filter((d) => d.folderDir === 'noc' && d.dashboard.uid !== 'noc-command-center').map((d) => d.dashboard.uid).sort();
-  assert.deepEqual(others, ['noc-device-health', 'noc-network-traffic', 'noc-traffic-wall', 'noc-wan-overview'], 'the existing NOC dashboards stay as they are');
+  assert.deepEqual(others, ['noc-device-health', 'noc-internet', 'noc-network-traffic', 'noc-traffic-wall', 'noc-wan', 'noc-wan-overview'], 'the existing NOC dashboards stay as they are');
   assert.ok(!others.includes(cc.dashboard.uid) && !repoDashboards().some((d) => d.dashboard.uid !== cc.dashboard.uid && d.dashboard.title === cc.dashboard.title), 'distinct uid and title');
   const D = cc.dashboard;
   assert.equal(D.refresh, '30s');
