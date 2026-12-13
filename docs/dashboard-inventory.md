@@ -12,6 +12,7 @@
 | noc | `noc-command-center` | NOC — Command Center | 9 | 2 | 30s | now-6h to now | Zabbix LAB |
 | noc | `noc-device-health` | NOC — Device Health | 12 | 3 | 1m | now-6h to now | Zabbix LAB |
 | noc | `noc-internet` | NOC — Internet Circuits | 5 | 3 | 1m | now-24h to now | Zabbix LAB |
+| noc | `noc-link-capacity` | NOC — Link Capacity | 7 | 11 | 30s | now-3h to now | Zabbix LAB |
 | noc | `noc-network-traffic` | NOC — Network Traffic | 14 | 3 | 30s | now-3h to now | Zabbix LAB |
 | noc | `noc-traffic-wall` | NOC — Traffic Wall | 7 | 3 | 1m | now-6h to now | Zabbix LAB |
 | noc | `noc-wan-overview` | NOC — Network Overview | 5 | 1 | 1m | now-6h to now | Zabbix LAB |
@@ -173,6 +174,22 @@ Tags: noc, netops, traffic. Variables: `router`, `match`, `circuit`.
 | INTERNET total | timeseries |
 | $circuit — PEAK | stat |
 | $circuit | timeseries |
+
+## NOC — Link Capacity (`noc-link-capacity`, folder noc)
+
+Branch traffic-only wallboard: two independent ISP interfaces, editable ISP names, capacity value and Mbps/Gbps selection, current and peak RX/TX, utilization and one combined traffic graph.
+
+Tags: noc, netops, traffic. Variables: `devtype`, `isp1`, `host1`, `iface1`, `capacity1`, `unit1`, `isp2`, `host2`, `iface2`, `capacity2`, `unit2`.
+
+| Panel | Type |
+|---|---|
+| $isp1 · Current RX / TX | stat |
+| $isp1 · Max $capacity1 ${unit1:text} | bargauge |
+| $isp1 · Peak RX / TX | stat |
+| $isp2 · Current RX / TX | stat |
+| $isp2 · Max $capacity2 ${unit2:text} | bargauge |
+| $isp2 · Peak RX / TX | stat |
+| Branch — ISP traffic & capacity | timeseries |
 
 ## NOC — Network Traffic (`noc-network-traffic`, folder noc)
 
