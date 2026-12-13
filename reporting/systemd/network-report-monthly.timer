@@ -1,0 +1,10 @@
+[Unit]
+Description=Network monthly report timer (Asia/Riyadh)
+
+[Timer]
+OnCalendar=*-*-01 06:40:00 Asia/Riyadh
+Persistent=true
+Unit=network-report@monthly.service
+
+[Install]
+WantedBy=timers.target

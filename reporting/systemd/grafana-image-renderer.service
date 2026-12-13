@@ -1,0 +1,20 @@
+[Unit]
+Description=Grafana image renderer (127.0.0.1:8081, token protected)
+After=network.target
+
+[Service]
+User=grafana-report
+Group=grafana-report
+EnvironmentFile=@ETC@/renderer.env
+ExecStart=@OPT@/grafana-image-renderer server
+Restart=on-failure
+RestartSec=5
+MemoryMax=2G
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=@STATE@/render
+
+[Install]
+WantedBy=multi-user.target

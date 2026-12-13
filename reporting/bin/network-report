@@ -1,0 +1,294 @@
+#!/usr/bin/python3
+# network-report: renders existing Grafana dashboards to PDF (Dashboard Reporter plugin) and emails them.
+#   network-report daily|weekly|monthly [--to ADDR[,ADDR]] [--no-send] [--force] [--date YYYY-MM-DD]
+#   network-report check            (config, Grafana, plugin, Zabbix canary, SMTP reachability; sends nothing)
+# Windows are computed in Asia/Riyadh (UTC+3, no DST): daily = yesterday; weekly = last full Friday-Thursday week
+# (produced on Friday); monthly = previous calendar month. Exit: 0 ok, 1 failed (nothing mailed), 2 partial (mailed with warning).
+# Status lines for journald: REPORT_STATUS=START|OK|PARTIAL|FAILED|SKIPPED
+import sys, os, json, ssl, time, smtplib, argparse, urllib.request, urllib.error, urllib.parse
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
+
+TZ = timezone(timedelta(hours=3))          # Asia/Riyadh: fixed offset, no DST
+CONF = os.environ.get("NETWORK_REPORT_CONF", "/etc/grafana-reporting/reporting.conf")
+PLUGIN = "mahendrapaipuri-dashboardreporter-app"
+ZBX_TYPE = "alexanderzobnin-zabbix-datasource"
+DEFAULT_DASH = "noc-command-center,noc-device-health,noc-network-traffic,noc-internet,noc-wan"
+
+
+def say(level, msg):
+    print("<%d>%s" % (level, msg), flush=True)
+
+
+def load_conf(path):
+    c = {}
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            v = v.strip()
+            if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+                v = v[1:-1]
+            c[k.strip()] = v
+    return c
+
+
+def window(kind, now):
+    """(start, end, label) as aware datetimes in Riyadh; end exclusive."""
+    today = now.astimezone(TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+    if kind == "daily":
+        s, e = today - timedelta(days=1), today
+        return s, e, s.strftime("%Y-%m-%d")
+    if kind == "weekly":                      # Friday=4 ... Thursday; end = most recent Friday 00:00 (today if Friday)
+        e = today - timedelta(days=(today.weekday() - 4) % 7)
+        s = e - timedelta(days=7)
+        return s, e, "%s_to_%s" % (s.strftime("%Y-%m-%d"), (e - timedelta(days=1)).strftime("%Y-%m-%d"))
+    if kind == "monthly":
+        e = today.replace(day=1)
+        s = (e - timedelta(days=1)).replace(day=1)
+        return s, e, s.strftime("%Y-%m")
+    raise ValueError(kind)
+
+
+class Grafana:
+    def __init__(self, conf):
+        self.base = conf["GRAFANA_URL"].rstrip("/")
+        self.tok = conf["SA_TOKEN"]
+        ca = conf.get("CA_BUNDLE", "")
+        self.ctx = ssl.create_default_context(cafile=ca or None) if self.base.startswith("https") else None
+
+    def req(self, path, data=None, timeout=60):
+        r = urllib.request.Request(self.base + path, data=data, headers={"Authorization": "Bearer " + self.tok,
+                                   "Content-Type": "application/json"})
+        return urllib.request.urlopen(r, timeout=timeout, context=self.ctx)
+
+    def get_json(self, path, timeout=60):
+        with self.req(path, timeout=timeout) as r:
+            return json.load(r)
+
+
+def find_zbx_uid(node):
+    if isinstance(node, dict):
+        if node.get("type") == ZBX_TYPE and isinstance(node.get("uid"), str) and not node["uid"].startswith("$"):
+            return node["uid"]
+        for v in node.values():
+            u = find_zbx_uid(v)
+            if u:
+                return u
+    elif isinstance(node, list):
+        for v in node:
+            u = find_zbx_uid(v)
+            if u:
+                return u
+    return None
+
+
+def canary(g, dash_model, item_re):
+    """True/False/None(unknown). A Zabbix query that returns no points = the incident of 16 Nov (all panels N/A)."""
+    uid = find_zbx_uid(dash_model)
+    if not uid:
+        return None, "no Zabbix datasource referenced by the dashboard"
+    q = {"refId": "A", "datasource": {"uid": uid, "type": ZBX_TYPE}, "queryType": "0", "group": {"filter": "/.*/"},
+         "host": {"filter": "/.*/"}, "application": {"filter": ""}, "itemTag": {"filter": ""}, "item": {"filter": item_re},
+         "functions": [{"def": {"name": "sumSeries", "params": []}, "params": []}], "options": {}}
+    body = json.dumps({"from": "now-1h", "to": "now", "queries": [q]}).encode()
+    try:
+        with g.req("/api/ds/query", body, timeout=120) as r:
+            res = json.load(r)
+        for fr in res.get("results", {}).get("A", {}).get("frames", []):
+            vals = fr.get("data", {}).get("values", [])
+            if len(vals) > 1 and any(v is not None for v in vals[1]):
+                return True, "Zabbix returned data for %s (datasource %s)" % (item_re, uid)
+        return False, "Zabbix returned NO data for %s in the last hour (datasource %s)" % (item_re, uid)
+    except Exception as ex:
+        return False, "Zabbix canary query failed: %s" % ex
+
+
+def render(g, uid, s, e, retries=3):
+    q = urllib.parse.urlencode({"dashUid": uid, "from": int(s.timestamp() * 1000), "to": int(e.timestamp() * 1000),
+                                "timeZone": "Asia/Riyadh", "layout": "grid", "orientation": "landscape"})
+    last = ""
+    for i in range(1, retries + 1):
+        try:
+            with g.req("/api/plugins/%s/resources/report?%s" % (PLUGIN, q), timeout=900) as r:
+                pdf = r.read()
+            if pdf[:4] == b"%PDF" and len(pdf) > 20000:
+                return pdf, ""
+            last = "response is not a usable PDF (%d bytes)" % len(pdf)
+        except urllib.error.HTTPError as ex:
+            last = "HTTP %d from the report plugin" % ex.code
+        except Exception as ex:
+            last = str(ex)
+        say(4, "render %s attempt %d/%d failed: %s" % (uid, i, retries, last))
+        if i < retries:
+            time.sleep(20)
+    return None, last
+
+
+def send_mail(conf, subject, body, to, attachments=()):
+    m = EmailMessage()
+    m["Subject"], m["From"], m["To"] = subject, conf["MAIL_FROM"], ", ".join(to)
+    m.set_content(body)
+    for name, data in attachments:
+        m.add_attachment(data, maintype="application", subtype="pdf", filename=name)
+    port = int(conf.get("SMTP_PORT", "25") or 25)
+    ctx = ssl.create_default_context(cafile=conf.get("CA_BUNDLE") or None)
+    smtp = smtplib.SMTP_SSL(conf["SMTP_HOST"], port, timeout=60, context=ctx) if conf.get("SMTP_SSL", "no") == "yes" \
+        else smtplib.SMTP(conf["SMTP_HOST"], port, timeout=60)
+    with smtp:
+        if conf.get("SMTP_STARTTLS", "no") == "yes":
+            smtp.starttls(context=ctx)
+        if conf.get("SMTP_USER"):
+            smtp.login(conf["SMTP_USER"], conf.get("SMTP_PASS", ""))
+        smtp.send_message(m)
+
+
+def cleanup(root, days):
+    cut = time.time() - days * 86400
+    for kind in ("daily", "weekly", "monthly"):
+        d = os.path.join(root, kind)
+        if os.path.isdir(d):
+            for n in os.listdir(d):
+                p = os.path.join(d, n)
+                if os.path.isdir(p) and os.path.getmtime(p) < cut:
+                    for f in os.listdir(p):
+                        os.remove(os.path.join(p, f))
+                    os.rmdir(p)
+
+
+def cmd_check(conf):
+    ok = True
+    g = Grafana(conf)
+    try:
+        g.get_json("/api/user")
+        say(6, "check: Grafana reachable, service-account token accepted")
+    except Exception as ex:
+        say(3, "check: Grafana/token FAILED: %s" % ex)
+        return 1
+    uids = [d.strip() for d in conf.get("DASHBOARDS_DAILY", DEFAULT_DASH).split(",") if d.strip()]
+    first = None
+    for u in uids:
+        try:
+            m = g.get_json("/api/dashboards/uid/" + u)
+            first = first or m.get("dashboard")
+            say(6, "check: dashboard %s present: %s" % (u, m["dashboard"].get("title")))
+        except urllib.error.HTTPError as ex:
+            ok = False
+            say(4, "check: dashboard %s NOT FOUND (HTTP %d); it will be reported as N/A, never skipped silently" % (u, ex.code))
+    if first:
+        c, why = canary(g, first, conf.get("CANARY_ITEM", "/ICMP ping/"))
+        say(6 if c else 4, "check: canary: %s" % why)
+        ok = ok and bool(c)
+    if conf.get("SMTP_HOST") and conf.get("MAIL_TO"):
+        try:
+            with smtplib.SMTP(conf["SMTP_HOST"], int(conf.get("SMTP_PORT", "25") or 25), timeout=20) as s:
+                s.noop()
+            say(6, "check: SMTP %s reachable" % conf["SMTP_HOST"])
+        except Exception as ex:
+            ok = False
+            say(4, "check: SMTP not reachable: %s" % ex)
+    else:
+        say(4, "check: SMTP_HOST/MAIL_TO not set: reports will be saved but not mailed")
+    return 0 if ok else 1
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("kind", choices=["daily", "weekly", "monthly", "check"])
+    ap.add_argument("--to")
+    ap.add_argument("--no-send", action="store_true")
+    ap.add_argument("--force", action="store_true", help="send even if the Zabbix canary fails")
+    ap.add_argument("--date", help="pretend today is YYYY-MM-DD (Riyadh) when computing the window")
+    a = ap.parse_args()
+    conf = load_conf(CONF)
+    if a.kind == "check":
+        return cmd_check(conf)
+    now = datetime.now(TZ)
+    if a.date:
+        now = datetime.strptime(a.date, "%Y-%m-%d").replace(tzinfo=TZ, hour=6)
+    s, e, label = window(a.kind, now)
+    root = conf.get("REPORT_DIR", "/var/lib/grafana-reporting/reports")
+    out = os.path.join(root, a.kind, label)
+    os.makedirs(out, exist_ok=True)
+    to = [x.strip() for x in (a.to or conf.get("MAIL_TO", "")).split(",") if x.strip()]
+    say(6, "REPORT_STATUS=START type=%s period=%s..%s (Asia/Riyadh)" % (a.kind, s.isoformat(), e.isoformat()))
+    g = Grafana(conf)
+    uids = [d.strip() for d in conf.get("DASHBOARDS_" + a.kind.upper(), conf.get("DASHBOARDS_DAILY", DEFAULT_DASH)).split(",") if d.strip()]
+    title = {"daily": "Daily", "weekly": "Weekly", "monthly": "Monthly"}[a.kind]
+    shown_end = (e - timedelta(seconds=1)).strftime("%d %b %Y")
+    period = s.strftime("%a %d %b %Y 00:00") + " to " + shown_end + " 23:59 (Asia/Riyadh)"
+    subject = "Network %s Report - %s" % (title, s.strftime("%d %b %Y") if a.kind == "daily" else
+                                          ("%s to %s" % (s.strftime("%d %b"), shown_end) if a.kind == "weekly" else s.strftime("%B %Y")))
+
+    def fail(reason, code=1):
+        say(3, "REPORT_STATUS=FAILED type=%s period=%s reason=%s" % (a.kind, label, reason))
+        if to and not a.no_send and conf.get("SMTP_HOST"):
+            try:
+                send_mail(conf, "[FAILED] " + subject, "The %s network report for %s was NOT produced.\n\nReason: %s\n\n"
+                          "No partial report was sent. Check: journalctl -u network-report@%s\n" % (a.kind, period, reason, a.kind), to)
+            except Exception as ex:
+                say(3, "REPORT_STATUS=FAILED could not mail the failure notice: %s" % ex)
+        return code
+
+    models = {}
+    for u in uids:
+        try:
+            models[u] = g.get_json("/api/dashboards/uid/" + u)["dashboard"]
+        except Exception as ex:
+            models[u] = None
+            say(4, "dashboard %s unavailable: %s" % (u, ex))
+    have = [m for m in models.values() if m]
+    if not have:
+        return fail("none of the configured dashboards can be read (token expired? Grafana down?)")
+    c, why = canary(g, have[0], conf.get("CANARY_ITEM", "/ICMP ping/"))
+    say(6 if c else 4, "canary: %s" % why)
+    if c is False and conf.get("CANARY_STRICT", "yes") == "yes" and not a.force:
+        return fail(why + " - refusing to send a report full of N/A")
+    pdfs, problems = [], []
+    for u in uids:
+        if not models[u]:
+            problems.append("%s: dashboard not found or not readable - NOT in this report (N/A)" % u)
+            continue
+        pdf, err = render(g, u, s, e)
+        if pdf is None:
+            problems.append("%s: could not be rendered (%s) - NOT in this report (N/A)" % (u, err))
+            continue
+        name = "Network_%s_%s_%s.pdf" % (title, label, u.replace("noc-", ""))
+        with open(os.path.join(out, name), "wb") as f:
+            f.write(pdf)
+        pdfs.append((name, pdf))
+        say(6, "rendered %s (%d KB)" % (name, len(pdf) // 1024))
+    if not pdfs:
+        return fail("; ".join(problems))
+    body = ["Network %s Report" % title, "Period: " + period, "Generated: " + datetime.now(TZ).strftime("%a %d %b %Y %H:%M (Asia/Riyadh)"), "",
+            "Attached:"] + ["  - %s (%d KB)" % (n, len(d) // 1024) for n, d in pdfs]
+    if problems:
+        body += ["", "WARNING - incomplete report:"] + ["  - " + p for p in problems]
+    if c is not True:
+        body += ["", "WARNING - data check: " + why]
+    body += ["", "Notes: SLA targets and circuit capacities are shown as N/A until verified. Missing monitoring data is shown as",
+             "UNKNOWN/N/A, never as healthy. Copies are kept on the reporting server."]
+    status = "OK" if not problems and c is True else "PARTIAL"
+    if to and not a.no_send:
+        try:
+            send_mail(conf, subject + ("" if status == "OK" else " [INCOMPLETE]"), "\n".join(body), to, pdfs)
+            say(6, "mailed to %s" % ", ".join(to))
+        except Exception as ex:
+            return fail("PDFs saved in %s but the email could not be sent: %s" % (out, ex))
+    else:
+        say(6, "not mailed (%s); PDFs are in %s" % ("--no-send" if a.no_send else "no recipient configured", out))
+    cleanup(root, int(conf.get("RETENTION_DAYS", "120")))
+    say(6 if status == "OK" else 4, "REPORT_STATUS=%s type=%s period=%s files=%d problems=%d" % (status, a.kind, label, len(pdfs), len(problems)))
+    return 0 if status == "OK" else 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except SystemExit:
+        raise
+    except Exception as ex:
+        say(3, "REPORT_STATUS=FAILED unexpected error: %r" % ex)
+        sys.exit(1)

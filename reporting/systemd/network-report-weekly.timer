@@ -1,0 +1,10 @@
+[Unit]
+Description=Network weekly report timer (Asia/Riyadh)
+
+[Timer]
+OnCalendar=Fri *-*-* 06:20:00 Asia/Riyadh
+Persistent=true
+Unit=network-report@weekly.service
+
+[Install]
+WantedBy=timers.target
