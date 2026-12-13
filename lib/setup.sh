@@ -340,7 +340,8 @@ setup_dashboards_only() {
 # imports no other dashboard, folder, data source, playlist or plugin. The tool backs the current Command Center up before replacing it and
 # proves, through the API, that every other dashboard (uid, version, folder, content), data source and plugin is identical afterwards.
 setup_command_center_only() {   # $1 = the one dashboard uid to update (noc-command-center | noc-network-traffic | noc-traffic-wall | noc-link-capacity)
-  local uid=${1:-noc-command-center}
+  local uid=${1:-noc-command-center} restore_flag=--command-center
+  if [ "$uid" = noc-link-capacity ]; then restore_flag=--link-capacity; fi
   [ -f "$ENV_INSTALLED" ] || die "Grafana is not installed by this tool yet: run 'sudo ./install.sh' first"
   load_env; log_to_file command-center
   head1 "Dashboard $uid only (release $(cat "$RELEASE_DIR/VERSION"); Grafana is not reinstalled or restarted, nothing else is imported)"
@@ -348,7 +349,7 @@ setup_command_center_only() {   # $1 = the one dashboard uid to update (noc-comm
   local rc=0 out; out=$(mktemp)
   run_content_tool update-command-center --uid "$uid" --backup-dir "${GP_BACKUP_DIR:-/var/lib/grafana-platform/backups/command-center}" ${GP_RESTORE_FILE:+--restore "$GP_RESTORE_FILE"} >"$out" 2>&1 || rc=$?
   sed 's/^/    /' "$out" >&2; rm -f "$out"
-  [ "$rc" = 0 ] || die "Command Center update did not complete cleanly (exit $rc, see above). Roll back with the backup named above: sudo GP_RESTORE_FILE=<that file> $RELEASE_DIR/install.sh --${uid#noc-}"
+  [ "$rc" = 0 ] || die "Command Center update did not complete cleanly (exit $rc, see above). Roll back with the backup named above: sudo GP_RESTORE_FILE=<that file> $RELEASE_DIR/install.sh ${restore_flag}"
 }
 
 setup_summary() {
