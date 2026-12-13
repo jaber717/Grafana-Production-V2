@@ -6,6 +6,7 @@
 #   sudo ./install.sh --zabbix        add or change only the Zabbix connection (and its NOC dashboards)
 #   sudo ./install.sh --command-center  update ONLY the dashboard NOC — Command Center (uid noc-command-center); backs it up first
 #   sudo ./install.sh --network-traffic  same, for the dashboard NOC — Network Traffic (uid noc-network-traffic; created when missing)
+#   sudo ./install.sh --traffic-wall  same, for the dashboard NOC — Traffic Wall (uid noc-traffic-wall; created when missing)
 #   sudo ./install.sh --dashboards    (re)import all dashboards into the running Grafana; no reinstall, no restart
 #   sudo ./install.sh --clickhouse    add or change only the ClickHouse/Akvorado connection (and its NetFlow dashboards)
 #   sudo ./install.sh --yes           non-interactive re-run with the saved settings (automation)
@@ -184,10 +185,11 @@ cmd_setup() {
   require_root
   exec 3<&0; exec 0</dev/null     # answers come from fd 3; nothing else may consume them
   [ -t 3 ] && SETUP_TTY=1
-  local only="" x; for x in "${OPT_ARGS[@]+"${OPT_ARGS[@]}"}"; do case "$x" in --zabbix) only=zabbix ;; --clickhouse) only=clickhouse ;; --reconfigure) only=all ;; --dashboards) only=dashboards ;; --command-center) only=command-center ;; --network-traffic) only=network-traffic ;; *) die "unknown option $x (use --zabbix, --clickhouse, --dashboards, --command-center, --network-traffic, --reconfigure, --yes)" ;; esac; done
+  local only="" x; for x in "${OPT_ARGS[@]+"${OPT_ARGS[@]}"}"; do case "$x" in --zabbix) only=zabbix ;; --clickhouse) only=clickhouse ;; --reconfigure) only=all ;; --dashboards) only=dashboards ;; --command-center) only=command-center ;; --network-traffic) only=network-traffic ;; --traffic-wall) only=traffic-wall ;; *) die "unknown option $x (use --zabbix, --clickhouse, --dashboards, --command-center, --network-traffic, --traffic-wall, --reconfigure, --yes)" ;; esac; done
   if [ "$only" = dashboards ]; then setup_dashboards_only; return; fi
   if [ "$only" = command-center ]; then setup_command_center_only noc-command-center; return; fi
   if [ "$only" = network-traffic ]; then setup_command_center_only noc-network-traffic; return; fi
+  if [ "$only" = traffic-wall ]; then setup_command_center_only noc-traffic-wall; return; fi
   printf '\nGrafana platform %s — setup\n' "$(cat "$RELEASE_DIR/VERSION")" >&2
   install -d -m 0755 "$ETC"
   local fresh=1; [ -f "$ENV_INSTALLED" ] && fresh=0; SETUP_FRESH=$fresh
@@ -333,7 +335,7 @@ setup_dashboards_only() {
 # Unlike --dashboards it asks nothing, writes no platform setting, deploys no release (the tool runs from this unpacked directory), and
 # imports no other dashboard, folder, data source, playlist or plugin. The tool backs the current Command Center up before replacing it and
 # proves, through the API, that every other dashboard (uid, version, folder, content), data source and plugin is identical afterwards.
-setup_command_center_only() {   # $1 = the one dashboard uid to update (noc-command-center | noc-network-traffic)
+setup_command_center_only() {   # $1 = the one dashboard uid to update (noc-command-center | noc-network-traffic | noc-traffic-wall)
   local uid=${1:-noc-command-center}
   [ -f "$ENV_INSTALLED" ] || die "Grafana is not installed by this tool yet: run 'sudo ./install.sh' first"
   load_env; log_to_file command-center

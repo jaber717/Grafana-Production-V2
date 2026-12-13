@@ -1,5 +1,5 @@
-// Updates ONE dashboard - "NOC — Command Center" (uid noc-command-center, the default) or "NOC — Network Traffic" (--uid noc-network-traffic) - in a running Grafana, through its HTTP API, and nothing else.
-//   node scripts/update-command-center.mjs --env-file F --backup-dir D [--uid noc-command-center|noc-network-traffic] [--dry-run]
+// Updates ONE dashboard - "NOC — Command Center" (uid noc-command-center, the default) or "NOC — Network Traffic" (--uid noc-network-traffic) or "NOC — Traffic Wall" (--uid noc-traffic-wall) - in a running Grafana, through its HTTP API, and nothing else.
+//   node scripts/update-command-center.mjs --env-file F --backup-dir D [--uid noc-command-center|noc-network-traffic|noc-traffic-wall] [--dry-run]
 //   node scripts/update-command-center.mjs --env-file F --backup-dir D --restore <backup file>
 //
 // What it does, in this order:
@@ -21,7 +21,7 @@ import { loadContext, effectiveDashboards } from './lib/content.mjs';
 import { adoptedZabbixUid } from './lib/envcfg.mjs';
 
 // the dashboards this tool may update, one per run (never more): chosen with --uid, default the Command Center
-const ALLOWED = ['noc-command-center', 'noc-network-traffic'];
+const ALLOWED = ['noc-command-center', 'noc-network-traffic', 'noc-traffic-wall'];
 const args = parseArgs(process.argv.slice(2));
 const UID = args.uid || 'noc-command-center';
 if (!ALLOWED.includes(UID)) { console.error(`ERROR: --uid must be one of ${ALLOWED.join(', ')}`); process.exit(2); }

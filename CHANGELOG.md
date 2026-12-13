@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.7.0
+
+- New dashboard **NOC — Traffic Wall** (uid `noc-traffic-wall`): inbound/outbound only, one long page, a block per device.
+- `install.sh --traffic-wall` creates/updates only this dashboard. No other dashboard changed.
+
 ## [2.6.0] - 2026-10-28
 
 **New dashboard "NOC — Network Traffic"** (uid `noc-network-traffic`, folder NOC): Device Type / Devices / Interfaces pickers (multi-select, searchable,
