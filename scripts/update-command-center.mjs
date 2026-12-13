@@ -1,5 +1,5 @@
-// Updates ONE dashboard - "NOC — Command Center" (uid noc-command-center, the default) or "NOC — Network Traffic" (--uid noc-network-traffic) or "NOC — Traffic Wall" (--uid noc-traffic-wall) - in a running Grafana, through its HTTP API, and nothing else.
-//   node scripts/update-command-center.mjs --env-file F --backup-dir D [--uid noc-command-center|noc-network-traffic|noc-traffic-wall|noc-internet|noc-wan] [--dry-run]
+// Updates ONE dashboard of the NOC folder (--uid noc-<name>, default noc-command-center) in a running Grafana, through its HTTP API, and nothing else.
+//   node scripts/update-command-center.mjs --env-file F --backup-dir D [--uid noc-<name>] [--dry-run]
 //   node scripts/update-command-center.mjs --env-file F --backup-dir D --restore <backup file>
 //
 // What it does, in this order:
@@ -16,12 +16,12 @@
 // (Zabbix not connected / data source missing), or when the folder or the Zabbix data source it needs does not exist.
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, chmodSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { api, get, URL_, parseArgs, normalizeDashboard, canonical, sha256, stamp, fail } from './lib/grafana.mjs';
+import { api, get, URL_, parseArgs, normalizeDashboard, canonical, sha256, stamp, fail, repoDashboards } from './lib/grafana.mjs';
 import { loadContext, effectiveDashboards } from './lib/content.mjs';
 import { adoptedZabbixUid } from './lib/envcfg.mjs';
 
-// the dashboards this tool may update, one per run (never more): chosen with --uid, default the Command Center
-const ALLOWED = ['noc-command-center', 'noc-network-traffic', 'noc-traffic-wall', 'noc-internet', 'noc-wan'];
+// the dashboards this tool may update, one per run (never more): any dashboard of this release's NOC folder, default the Command Center
+const ALLOWED = repoDashboards().filter((d) => d.folderDir === 'noc').map((d) => d.dashboard.uid);
 const args = parseArgs(process.argv.slice(2));
 const UID = args.uid || 'noc-command-center';
 if (!ALLOWED.includes(UID)) { console.error(`ERROR: --uid must be one of ${ALLOWED.join(', ')}`); process.exit(2); }

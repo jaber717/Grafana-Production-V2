@@ -92,9 +92,9 @@ else skip "parser checks (python3 missing)"; fi
 if command -v shellcheck >/dev/null; then
   shellcheck -S warning -e SC2034,SC2154,SC1090,SC1091,SC2010,SC2046 install.sh bin/grafana-platform lib/*.sh tools/build-offline-bundle.sh tests/sim/run-sim.sh tests/sim/fakebin/* >/tmp/rg_sc 2>&1 && ok "shellcheck (warning level) clean" || { bad "shellcheck findings"; head -20 /tmp/rg_sc; }
 else skip "shellcheck not installed"; fi
-if [ "$(id -u)" = 0 ] && command -v unshare >/dev/null && command -v node >/dev/null; then
+if [ "$(id -u)" = 0 ] && unshare -m true 2>/dev/null && command -v node >/dev/null; then
   bash tests/sim/run-sim.sh ${GATE_V1_CHECKOUT:+"$GATE_V1_CHECKOUT"} >/tmp/rg_sim 2>&1 && ok "simulated RHEL 9.8 host: $(grep -E "^SIMULATION:" /tmp/rg_sim | sed "s/^SIMULATION: //"), $(grep -c "isolation: host" /tmp/rg_sim) isolation check  (SIMULATION ONLY)" || { bad "simulation failed"; grep -E "FAIL|SIMULATION" /tmp/rg_sim | head -15; }
-else skip "simulated RHEL host (needs root + unshare + node)"; fi
+else skip "simulated RHEL host (needs root + mount namespaces + node)"; fi
 
 echo; if [ "$FAIL" -eq 0 ]; then echo "RELEASE GATE: PASS ($SKIP skipped)"; else echo "RELEASE GATE: FAIL ($FAIL)"; fi
 [ "$FAIL" -eq 0 ]

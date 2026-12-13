@@ -11,6 +11,9 @@
 # Result: one [PASS]/[FAIL] line per check, exit status 0 only if every check passed.  Set ACC_LOG=<file> to keep the log.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); REPO=$(cd "$HERE/../.." && pwd)
+# expected content comes from the repository: uid = file name; objects = folders + data sources + dashboards + playlists
+EXPECTED_UIDS=$(for f in "$REPO"/dashboards/*/*.json; do basename "$f" .json; done | LC_ALL=C sort | paste -sd" " -)
+OBJECTS=$(( $(wc -w <<<"$EXPECTED_UIDS") + $(python3 -c 'import json,sys;print(sum(len(json.load(open(sys.argv[1]+"/config/"+n+".json"))) for n in ("folders","datasources","playlists")))' "$REPO") ))
 # shellcheck disable=SC1091
 . "$HERE/lib-accept.sh"
 : "${G:?set G=<grafana VM ip>}" "${A:?set A=<akvorado VM ip>}"
@@ -59,10 +62,10 @@ section "2. Install (clean host) and idempotent re-run"
 RG "\$(gpc) install --env-file $EV > /tmp/ginstall1.log 2>&1; echo \$? > /tmp/ginstall1.rc"
 expect_eq "install exit status" "$(_ssh "$G" 'sudo cat /tmp/ginstall1.rc')" 0
 expect_match "install summary" "$(_ssh "$G" 'sudo tail -3 /tmp/ginstall1.log')" 'INSTALL: [0-9]+ PASS, [0-9]+ WARN, 0 FAIL'
-expect_match "content applied: 12 objects created" "$(_ssh "$G" 'sudo grep -a "^applied:" /tmp/ginstall1.log')" 'applied: 12 created, 0 updated'
+expect_match "content applied: $OBJECTS objects created" "$(_ssh "$G" 'sudo grep -a "^applied:" /tmp/ginstall1.log')" "applied: $OBJECTS created, 0 updated"
 RG "\$(gpc) install --env-file $EV > /tmp/ginstall2.log 2>&1; echo \$? > /tmp/ginstall2.rc"
 expect_eq "second install exit status" "$(_ssh "$G" 'sudo cat /tmp/ginstall2.rc')" 0
-expect_match "second install writes nothing (idempotent)" "$(_ssh "$G" 'sudo grep -a "^applied:" /tmp/ginstall2.log')" 'applied: 0 created, 0 updated, 12 unchanged, 0 refused'
+expect_match "second install writes nothing (idempotent)" "$(_ssh "$G" 'sudo grep -a "^applied:" /tmp/ginstall2.log')" "applied: 0 created, 0 updated, $OBJECTS unchanged, 0 refused"
 out=$(RG "\$(gpc) verify; echo RC=\$?"); expect_match "verify: no FAIL" "$out" "$GREP_OK"
 
 section "3. Package, service, TLS, SELinux, firewall"
@@ -77,7 +80,7 @@ expect_eq "no literal password in grafana.ini" "$(_ssh "$G" "sudo grep -ciE '^(a
 expect_match "firewalld admits the port only by source rule" "$(_ssh "$G" 'sudo firewall-cmd --list-rich-rules; sudo firewall-cmd --list-ports')" 'source address="192.168.1.0/24" port port="3000"'
 
 section "4. Content: dashboards, folders, datasources, playlist"
-expect_eq "12 dashboards with the original UIDs (+ noc-command-center, noc-network-traffic, noc-traffic-wall, noc-internet, noc-wan)" "$(RG dash_uids)" "netflow-asn netflow-exporters netflow-health netflow-overview netflow-top-talkers noc-command-center noc-device-health noc-internet noc-network-traffic noc-traffic-wall noc-wan noc-wan-overview"
+expect_eq "every dashboard of the repository, by UID" "$(RG dash_uids)" "$EXPECTED_UIDS"
 expect_eq "2 folders" "$(RG folders)" "netflow noc"
 expect_eq "playlist" "$(RG playlists)" "NetFlow NOC Rotation"
 expect_eq "both datasources healthy (Zabbix mock + Akvorado ClickHouse over verified TLS)" "$(RG ds_status)" "zabbix-lab=OK netflow-clickhouse=OK "

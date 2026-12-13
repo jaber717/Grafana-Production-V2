@@ -11,8 +11,11 @@
 | netflow | `netflow-top-talkers` | NetFlow | Top Talkers | 13 | 9 | 1m | now-1h to now | NetFlow ClickHouse |
 | noc | `noc-command-center` | NOC — Command Center | 9 | 2 | 30s | now-6h to now | Zabbix LAB |
 | noc | `noc-device-health` | NOC — Device Health | 12 | 3 | 1m | now-6h to now | Zabbix LAB |
+| noc | `noc-internet` | NOC — Internet Circuits | 5 | 3 | 1m | now-24h to now | Zabbix LAB |
 | noc | `noc-network-traffic` | NOC — Network Traffic | 14 | 3 | 30s | now-3h to now | Zabbix LAB |
+| noc | `noc-traffic-wall` | NOC — Traffic Wall | 7 | 3 | 1m | now-6h to now | Zabbix LAB |
 | noc | `noc-wan-overview` | NOC — Network Overview | 5 | 1 | 1m | now-6h to now | Zabbix LAB |
+| noc | `noc-wan` | NOC — WAN Circuits | 5 | 3 | 1m | now-24h to now | Zabbix LAB |
 
 ## NetFlow | ASN & Internet (`netflow-asn`, folder netflow)
 
@@ -157,6 +160,20 @@ Tags: noc, netops, device-health. Variables: `devtype`, `device`, `interface`.
 | Interface traffic (bits/s) | timeseries |
 | Interface errors and discards | timeseries |
 
+## NOC — Internet Circuits (`noc-internet`, folder noc)
+
+INTERNET circuits: peak, total and each circuit. Circuits are the router interfaces whose description matches the Match box.
+
+Tags: noc, netops, traffic. Variables: `router`, `match`, `circuit`.
+
+| Panel | Type |
+|---|---|
+| INTERNET PEAK | stat |
+| INTERNET now | stat |
+| INTERNET total | timeseries |
+| $circuit — PEAK | stat |
+| $circuit | timeseries |
+
 ## NOC — Network Traffic (`noc-network-traffic`, folder noc)
 
 Interface traffic wallboard for any routers, switches and firewalls: choose Device Type, Devices and Interfaces at the top (kept in the URL). Inbound/outbound traffic, utilization, interface status, errors and discards — all read from Zabbix (host groups, interface discovery tags, item names); nothing is hardcoded.
@@ -180,6 +197,22 @@ Tags: noc, netops, traffic. Variables: `devtype`, `device`, `interface`.
 | Interfaces DOWN — selected | table |
 | Interfaces — detail | table |
 
+## NOC — Traffic Wall (`noc-traffic-wall`, folder noc)
+
+Inbound and outbound traffic only, on one long page: grand totals, then every device with all its interfaces. Read from Zabbix; nothing is hardcoded.
+
+Tags: noc, netops, traffic. Variables: `devtype`, `device`, `interface`.
+
+| Panel | Type |
+|---|---|
+| Inbound — now | stat |
+| Outbound — now | stat |
+| Inbound — peak | stat |
+| Outbound — peak | stat |
+| All selected — inbound (up) and outbound (down) | timeseries |
+| $device — total | timeseries |
+| $device — every interface | timeseries |
+
 ## NOC — Network Overview (`noc-wan-overview`, folder noc)
 
 All devices of the selected Device Type (Zabbix host groups) at a glance. Open 'NOC — Device Health' for one device and its interfaces.
@@ -193,4 +226,18 @@ Tags: noc, netops, overview. Variables: `devtype`.
 | CPU — highest first | table |
 | Memory — highest first | table |
 | ICMP response time — every device of the type | timeseries |
+
+## NOC — WAN Circuits (`noc-wan`, folder noc)
+
+WAN circuits: peak, total and each circuit. Circuits are the router interfaces whose description matches the Match box.
+
+Tags: noc, netops, traffic. Variables: `router`, `match`, `circuit`.
+
+| Panel | Type |
+|---|---|
+| WAN PEAK | stat |
+| WAN now | stat |
+| WAN total | timeseries |
+| $circuit — PEAK | stat |
+| $circuit | timeseries |
 

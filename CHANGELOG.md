@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.9.0
+
+- New NOC dashboards need only a generator and its JSON: `tools/noc-dashboard-template.py`, invariants test for every NOC dashboard,
+  generator check and test counts now read `dashboards/`.
+- `install.sh --dashboard noc-<name>` updates any one dashboard of the NOC folder.
+- `AGENTS.md` and `docs/NEW-NOC-DASHBOARD.md`: instructions for coding agents (ChatGPT / Codex).
+- Release gate passes again: dashboard inventory regenerated; stale dashboard counts in the simulation and acceptance tests removed.
+
 ## 2.8.0
 
 - New dashboards **NOC — Internet Circuits** (`noc-internet`) and **NOC — WAN Circuits** (`noc-wan`): peaks first, nothing mirrored.

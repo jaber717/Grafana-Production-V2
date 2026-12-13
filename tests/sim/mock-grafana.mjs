@@ -56,6 +56,7 @@ createServer((req, res) => {
     if (p === '/api/folders' && m === 'GET') return send(200, Object.values(S.folders));
     if (p === '/api/folders' && m === 'POST') { S.folders[b.uid] = { uid: b.uid, title: b.title, version: 1 }; save(); return send(200, S.folders[b.uid]); }
     if ((r = p.match(/^\/api\/folders\/([^/]+)$/))) { const f = S.folders[r[1]]; if (!f) return send(404, {}); if (m === 'PUT') { f.title = b.title; f.version++; save(); } return send(200, f); }
+    if (p === '/api/datasources' && m === 'GET') return send(200, Object.values(S.ds).map(pub));
     if (p === '/api/datasources' && m === 'POST') { const id = S.seq++; S.ds[b.uid] = { ...b, id, version: 1, secure: b.secureJsonData || {} }; delete S.ds[b.uid].secureJsonData; save(); return send(200, { datasource: pub(S.ds[b.uid]) }); }
     if ((r = p.match(/^\/api\/datasources\/uid\/([^/]+)\/health$/))) { const d = S.ds[r[1]]; return d ? send(200, await dsHealth(d)) : send(404, {}); }
     if ((r = p.match(/^\/api\/datasources\/uid\/([^/]+)$/))) {

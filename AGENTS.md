@@ -25,7 +25,7 @@ Edit the generator, run it, commit both. Never hand-edit the JSON.
 | `tools/build-noc-circuits.py` | `noc-internet`, `noc-wan` |
 | `tools/netflow/generate.mjs` | `netflow/*` |
 
-`tools/build-noc-circuits.py` is the most recent example to copy.
+Start a new dashboard from `tools/noc-dashboard-template.py`; `tools/build-noc-circuits.py` is a fuller example.
 
 ## Query conventions
 
@@ -33,19 +33,21 @@ Edit the generator, run it, commit both. Never hand-edit the JSON.
 - Host groups come from placeholders: `@@NOC_ALL@@`, `@@NOC_ROUTER@@`, `@@NOC_SWITCH@@`, `@@NOC_FIREWALL@@`.
 - Select by names, never by `itemids`, `hostids` or `queryType` 3. No real device or interface names in the JSON.
 - Interface traffic items: `Interface <name>(<description>): Bits received` and `...: Bits sent`.
-- NOC dashboards have a `devtype` variable (`tests/unit/v2-config.test.mjs` checks it; the two circuit dashboards are exempt).
+- Use the template's `devtype` variable unless the dashboard picks devices another way (as the circuit dashboards do).
 - Peaks must survive: high `maxDataPoints`, and `trendValue("max")` for long ranges.
 - New dashboards draw inbound and outbound above zero (no mirrored negative graphs).
 
-## Adding a dashboard `noc-<name>`
+## Adding a NOC dashboard
 
-1. `tools/build-noc-<name>.py` and `dashboards/noc/noc-<name>.json`.
-2. `tests/check-generator.sh`: add the generator to the copy list and the loop.
-3. `tests/unit/noc-<name>.test.mjs` (new); add the uid to the list of other NOC dashboards in `tests/unit/v2-config.test.mjs`.
-4. `tests/rhel/acceptance-grafana.sh`: dashboard count and uid list.
-5. Single-dashboard deploy: `ALLOWED` in `scripts/update-command-center.mjs`, and a `--<name>` option in `lib/setup.sh`.
-6. `docs/NOC-<NAME>.md`, `CHANGELOG.md`, `VERSION`.
-7. `node tools/inventory.mjs` to refresh `docs/dashboard-inventory.md`.
+1. `cp tools/noc-dashboard-template.py tools/build-noc-<name>.py`; set `UID` (`noc-<name>`), `TITLE` (`NOC — ...`), `DESCRIPTION`
+   and `panels()`; run `python3 tools/build-noc-<name>.py`.
+2. `node tools/inventory.mjs`
+3. Add a `CHANGELOG.md` entry and bump the minor number in `VERSION`.
+4. Run the checks, commit, open a pull request. The owner merges it.
+5. Tell the owner the deploy step: download `main` on the server, then `./install.sh --dashboard noc-<name>`.
+
+Nothing else needs editing: the generator check, the invariants test (`tests/unit/noc-generic.test.mjs`), the test counts and the
+single-dashboard deploy all find `dashboards/noc/*.json` by themselves. A full `install.sh` run includes it too.
 
 ## Checks
 
@@ -55,8 +57,8 @@ bash tests/check-generator.sh
 bash scripts/release-gate.sh
 ```
 
-`release-gate.sh` does **not** pass at release 2.8.0: the dashboard inventory is out of date, and the simulated-host step
-(`tests/sim/run-sim.sh`) has failing checks, some with old hardcoded dashboard counts. Report the result; do not call it a pass.
+All three must pass. The gate's simulated-host step needs root and `unshare -m`; where that is not available it is reported
+`SKIPPED`, which is not a pass: say so in the report.
 
 ## Testing against data
 
