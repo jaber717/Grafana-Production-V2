@@ -1,7 +1,7 @@
 {
   "uid": "noc-link-capacity",
   "title": "NOC — Link Capacity",
-  "description": "Traffic-only wallboard with two independently selected Zabbix interfaces, manually entered capacity in Gbps, current rates, utilization, and positive traffic history. No inferred capacities or aggregate double counting.",
+  "description": "Branch traffic-only wallboard: two independent ISP interfaces, editable ISP names, capacity value and Mbps/Gbps selection, current and peak RX/TX, utilization and one combined traffic graph.",
   "tags": [
     "noc",
     "netops",
@@ -48,6 +48,26 @@
           "value": "@@NOC_ALL@@"
         },
         "options": []
+      },
+      {
+        "name": "isp1",
+        "label": "ISP 1 · Name",
+        "type": "textbox",
+        "hide": 0,
+        "query": "ISP 1",
+        "current": {
+          "selected": true,
+          "text": "ISP 1",
+          "value": "ISP 1"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "ISP 1",
+            "value": "ISP 1"
+          }
+        ],
+        "skipUrlSync": false
       },
       {
         "name": "host1",
@@ -111,7 +131,7 @@
       },
       {
         "name": "capacity1",
-        "label": "Link 1 · Max (Gbps)",
+        "label": "ISP 1 · Max",
         "type": "textbox",
         "hide": 0,
         "query": "0",
@@ -128,7 +148,55 @@
           }
         ],
         "skipUrlSync": false,
-        "description": "Enter a positive decimal in Gbps, e.g. 50 or 0.5. 0 = not configured. Save dashboard with current variable values or bookmark URL."
+        "description": "Enter a positive number, without units. 0 = unconfigured. Select Mbps or Gbps in the next field."
+      },
+      {
+        "name": "unit1",
+        "label": "ISP 1 · Unit",
+        "type": "custom",
+        "hide": 0,
+        "query": "Mbps : 1000000,Gbps : 1000000000",
+        "current": {
+          "selected": true,
+          "text": "Mbps",
+          "value": "1000000"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "Mbps",
+            "value": "1000000"
+          },
+          {
+            "selected": false,
+            "text": "Gbps",
+            "value": "1000000000"
+          }
+        ],
+        "multi": false,
+        "includeAll": false,
+        "skipUrlSync": false,
+        "description": "Capacity unit multiplier. Displayed traffic rates automatically format bit/s."
+      },
+      {
+        "name": "isp2",
+        "label": "ISP 2 · Name",
+        "type": "textbox",
+        "hide": 0,
+        "query": "ISP 2",
+        "current": {
+          "selected": true,
+          "text": "ISP 2",
+          "value": "ISP 2"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "ISP 2",
+            "value": "ISP 2"
+          }
+        ],
+        "skipUrlSync": false
       },
       {
         "name": "host2",
@@ -192,7 +260,7 @@
       },
       {
         "name": "capacity2",
-        "label": "Link 2 · Max (Gbps)",
+        "label": "ISP 2 · Max",
         "type": "textbox",
         "hide": 0,
         "query": "0",
@@ -209,7 +277,35 @@
           }
         ],
         "skipUrlSync": false,
-        "description": "Enter a positive decimal in Gbps, e.g. 50 or 0.5. 0 = not configured. Save dashboard with current variable values or bookmark URL."
+        "description": "Enter a positive number, without units. 0 = unconfigured. Select Mbps or Gbps in the next field."
+      },
+      {
+        "name": "unit2",
+        "label": "ISP 2 · Unit",
+        "type": "custom",
+        "hide": 0,
+        "query": "Mbps : 1000000,Gbps : 1000000000",
+        "current": {
+          "selected": true,
+          "text": "Mbps",
+          "value": "1000000"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "Mbps",
+            "value": "1000000"
+          },
+          {
+            "selected": false,
+            "text": "Gbps",
+            "value": "1000000000"
+          }
+        ],
+        "multi": false,
+        "includeAll": false,
+        "skipUrlSync": false,
+        "description": "Capacity unit multiplier. Displayed traffic rates automatically format bit/s."
       }
     ]
   },
@@ -217,7 +313,7 @@
   "panels": [
     {
       "id": 1,
-      "title": "$host1 · ${iface1:text} — Current",
+      "title": "$isp1 · Current RX / TX",
       "type": "stat",
       "datasource": {
         "type": "alexanderzobnin-zabbix-datasource",
@@ -226,7 +322,7 @@
       "gridPos": {
         "x": 0,
         "y": 0,
-        "w": 7,
+        "w": 4,
         "h": 6
       },
       "targets": [
@@ -433,7 +529,7 @@
                 "id": "color",
                 "value": {
                   "mode": "fixed",
-                  "fixedColor": "#2dd4bf"
+                  "fixedColor": "#60a5fa"
                 }
               }
             ]
@@ -461,16 +557,16 @@
     },
     {
       "id": 2,
-      "title": "Utilization · Max $capacity1 Gbps",
+      "title": "$isp1 · Max $capacity1 ${unit1:text}",
       "type": "bargauge",
       "datasource": {
         "type": "alexanderzobnin-zabbix-datasource",
         "uid": "zabbix-lab"
       },
       "gridPos": {
-        "x": 7,
+        "x": 4,
         "y": 0,
-        "w": 5,
+        "w": 4,
         "h": 6
       },
       "targets": [
@@ -708,7 +804,7 @@
       },
       "timeFrom": "15m",
       "hideTimeOverride": true,
-      "description": "Latest RX and TX independently divided by the user-entered Gbps capacity. Zero capacity is unset. Values above 100% remain visible numerically.",
+      "description": "Current RX and TX divided independently by manually entered capacity in the selected unit. 0 = unset.",
       "transformations": [
         {
           "id": "reduce",
@@ -763,7 +859,7 @@
           "id": "calculateField",
           "options": {
             "mode": "binary",
-            "alias": "Rate Gbps",
+            "alias": "Rate in selected unit",
             "replaceFields": false,
             "binary": {
               "left": {
@@ -774,7 +870,7 @@
               },
               "operator": "/",
               "right": {
-                "fixed": "1000000000"
+                "fixed": "${unit1:raw}"
               }
             }
           }
@@ -789,7 +885,7 @@
               "left": {
                 "matcher": {
                   "id": "byName",
-                  "options": "Rate Gbps"
+                  "options": "Rate in selected unit"
                 }
               },
               "operator": "*",
@@ -847,7 +943,7 @@
               "left": {
                 "matcher": {
                   "id": "byName",
-                  "options": "Rate Gbps"
+                  "options": "Rate in selected unit"
                 }
               },
               "operator": "/",
@@ -866,9 +962,9 @@
             "excludeByName": {
               "Last *": true,
               "Rate bps": true,
-              "Rate Gbps": true,
               "Zero": true,
-              "Capacity": true
+              "Capacity": true,
+              "Rate in selected unit": true
             },
             "indexByName": {
               "Field": 0,
@@ -901,17 +997,17 @@
     },
     {
       "id": 3,
-      "title": "$host1 · ${iface1:text} — Traffic history",
-      "type": "timeseries",
+      "title": "$isp1 · Peak RX / TX",
+      "type": "stat",
       "datasource": {
         "type": "alexanderzobnin-zabbix-datasource",
         "uid": "zabbix-lab"
       },
       "gridPos": {
-        "x": 0,
-        "y": 6,
-        "w": 12,
-        "h": 14
+        "x": 8,
+        "y": 0,
+        "w": 4,
+        "h": 6
       },
       "targets": [
         {
@@ -1107,6 +1203,1274 @@
                 "Outbound"
               ],
               "text": "setAlias(Outbound)",
+              "added": false
+            }
+          ],
+          "proxy": {
+            "filter": ""
+          },
+          "trigger": {
+            "filter": ""
+          },
+          "tags": {
+            "filter": ""
+          },
+          "macro": {
+            "filter": ""
+          },
+          "options": {
+            "showDisabledItems": false,
+            "skipEmptyValues": false,
+            "disableDataAlignment": true,
+            "useZabbixValueMapping": false
+          },
+          "table": {
+            "skipEmptyValues": false
+          }
+        }
+      ],
+      "maxDataPoints": 10000,
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bps",
+          "min": 0,
+          "decimals": 2,
+          "noValue": "N/A"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Inbound"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#60a5fa"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Outbound"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#60a5fa"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "description": "Highest received sample in the selected time range (Zabbix trend maximum for longer periods).",
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "max"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "wideLayout": false
+      }
+    },
+    {
+      "id": 4,
+      "title": "$isp2 · Current RX / TX",
+      "type": "stat",
+      "datasource": {
+        "type": "alexanderzobnin-zabbix-datasource",
+        "uid": "zabbix-lab"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 4,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "alexanderzobnin-zabbix-datasource",
+            "uid": "zabbix-lab"
+          },
+          "queryType": "0",
+          "group": {
+            "filter": "${devtype:raw}"
+          },
+          "host": {
+            "filter": "$host2"
+          },
+          "application": {
+            "filter": ""
+          },
+          "itemTag": {
+            "filter": "$iface2"
+          },
+          "item": {
+            "filter": "/^Interface .*: Bits received$/"
+          },
+          "functions": [
+            {
+              "def": {
+                "name": "removeBelowValue",
+                "category": "Filter",
+                "params": [
+                  {
+                    "name": "number",
+                    "type": "float"
+                  }
+                ],
+                "defaultParams": [
+                  0
+                ]
+              },
+              "params": [
+                "0"
+              ],
+              "text": "removeBelowValue(0)",
+              "added": false
+            },
+            {
+              "def": {
+                "name": "setAlias",
+                "category": "Alias",
+                "params": [
+                  {
+                    "name": "alias",
+                    "type": "string"
+                  }
+                ],
+                "defaultParams": []
+              },
+              "params": [
+                "Inbound"
+              ],
+              "text": "setAlias(Inbound)",
+              "added": false
+            }
+          ],
+          "proxy": {
+            "filter": ""
+          },
+          "trigger": {
+            "filter": ""
+          },
+          "tags": {
+            "filter": ""
+          },
+          "macro": {
+            "filter": ""
+          },
+          "options": {
+            "showDisabledItems": false,
+            "skipEmptyValues": false,
+            "disableDataAlignment": true,
+            "useZabbixValueMapping": false
+          },
+          "table": {
+            "skipEmptyValues": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "alexanderzobnin-zabbix-datasource",
+            "uid": "zabbix-lab"
+          },
+          "queryType": "0",
+          "group": {
+            "filter": "${devtype:raw}"
+          },
+          "host": {
+            "filter": "$host2"
+          },
+          "application": {
+            "filter": ""
+          },
+          "itemTag": {
+            "filter": "$iface2"
+          },
+          "item": {
+            "filter": "/^Interface .*: Bits sent$/"
+          },
+          "functions": [
+            {
+              "def": {
+                "name": "removeBelowValue",
+                "category": "Filter",
+                "params": [
+                  {
+                    "name": "number",
+                    "type": "float"
+                  }
+                ],
+                "defaultParams": [
+                  0
+                ]
+              },
+              "params": [
+                "0"
+              ],
+              "text": "removeBelowValue(0)",
+              "added": false
+            },
+            {
+              "def": {
+                "name": "setAlias",
+                "category": "Alias",
+                "params": [
+                  {
+                    "name": "alias",
+                    "type": "string"
+                  }
+                ],
+                "defaultParams": []
+              },
+              "params": [
+                "Outbound"
+              ],
+              "text": "setAlias(Outbound)",
+              "added": false
+            }
+          ],
+          "proxy": {
+            "filter": ""
+          },
+          "trigger": {
+            "filter": ""
+          },
+          "tags": {
+            "filter": ""
+          },
+          "macro": {
+            "filter": ""
+          },
+          "options": {
+            "showDisabledItems": false,
+            "skipEmptyValues": false,
+            "disableDataAlignment": true,
+            "useZabbixValueMapping": false
+          },
+          "table": {
+            "skipEmptyValues": false
+          }
+        }
+      ],
+      "maxDataPoints": 10000,
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bps",
+          "min": 0,
+          "decimals": 2,
+          "noValue": "N/A"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Inbound"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#2dd4bf"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Outbound"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#2dd4bf"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "description": "Latest non-negative sample within the last 15 minutes. No data is not zero.",
+      "timeFrom": "15m",
+      "hideTimeOverride": true,
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "wideLayout": false
+      }
+    },
+    {
+      "id": 5,
+      "title": "$isp2 · Max $capacity2 ${unit2:text}",
+      "type": "bargauge",
+      "datasource": {
+        "type": "alexanderzobnin-zabbix-datasource",
+        "uid": "zabbix-lab"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 4,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "alexanderzobnin-zabbix-datasource",
+            "uid": "zabbix-lab"
+          },
+          "queryType": "0",
+          "group": {
+            "filter": "${devtype:raw}"
+          },
+          "host": {
+            "filter": "$host2"
+          },
+          "application": {
+            "filter": ""
+          },
+          "itemTag": {
+            "filter": "$iface2"
+          },
+          "item": {
+            "filter": "/^Interface .*: Bits received$/"
+          },
+          "functions": [
+            {
+              "def": {
+                "name": "removeBelowValue",
+                "category": "Filter",
+                "params": [
+                  {
+                    "name": "number",
+                    "type": "float"
+                  }
+                ],
+                "defaultParams": [
+                  0
+                ]
+              },
+              "params": [
+                "0"
+              ],
+              "text": "removeBelowValue(0)",
+              "added": false
+            },
+            {
+              "def": {
+                "name": "offset",
+                "category": "Transform",
+                "params": [
+                  {
+                    "name": "delta",
+                    "type": "float",
+                    "options": [
+                      -100,
+                      100
+                    ]
+                  }
+                ],
+                "defaultParams": [
+                  100
+                ]
+              },
+              "params": [
+                "1"
+              ],
+              "text": "offset(1)",
+              "added": false
+            },
+            {
+              "def": {
+                "name": "setAlias",
+                "category": "Alias",
+                "params": [
+                  {
+                    "name": "alias",
+                    "type": "string"
+                  }
+                ],
+                "defaultParams": []
+              },
+              "params": [
+                "Inbound"
+              ],
+              "text": "setAlias(Inbound)",
+              "added": false
+            }
+          ],
+          "proxy": {
+            "filter": ""
+          },
+          "trigger": {
+            "filter": ""
+          },
+          "tags": {
+            "filter": ""
+          },
+          "macro": {
+            "filter": ""
+          },
+          "options": {
+            "showDisabledItems": false,
+            "skipEmptyValues": false,
+            "disableDataAlignment": true,
+            "useZabbixValueMapping": false
+          },
+          "table": {
+            "skipEmptyValues": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "alexanderzobnin-zabbix-datasource",
+            "uid": "zabbix-lab"
+          },
+          "queryType": "0",
+          "group": {
+            "filter": "${devtype:raw}"
+          },
+          "host": {
+            "filter": "$host2"
+          },
+          "application": {
+            "filter": ""
+          },
+          "itemTag": {
+            "filter": "$iface2"
+          },
+          "item": {
+            "filter": "/^Interface .*: Bits sent$/"
+          },
+          "functions": [
+            {
+              "def": {
+                "name": "removeBelowValue",
+                "category": "Filter",
+                "params": [
+                  {
+                    "name": "number",
+                    "type": "float"
+                  }
+                ],
+                "defaultParams": [
+                  0
+                ]
+              },
+              "params": [
+                "0"
+              ],
+              "text": "removeBelowValue(0)",
+              "added": false
+            },
+            {
+              "def": {
+                "name": "offset",
+                "category": "Transform",
+                "params": [
+                  {
+                    "name": "delta",
+                    "type": "float",
+                    "options": [
+                      -100,
+                      100
+                    ]
+                  }
+                ],
+                "defaultParams": [
+                  100
+                ]
+              },
+              "params": [
+                "1"
+              ],
+              "text": "offset(1)",
+              "added": false
+            },
+            {
+              "def": {
+                "name": "setAlias",
+                "category": "Alias",
+                "params": [
+                  {
+                    "name": "alias",
+                    "type": "string"
+                  }
+                ],
+                "defaultParams": []
+              },
+              "params": [
+                "Outbound"
+              ],
+              "text": "setAlias(Outbound)",
+              "added": false
+            }
+          ],
+          "proxy": {
+            "filter": ""
+          },
+          "trigger": {
+            "filter": ""
+          },
+          "tags": {
+            "filter": ""
+          },
+          "macro": {
+            "filter": ""
+          },
+          "options": {
+            "showDisabledItems": false,
+            "skipEmptyValues": false,
+            "disableDataAlignment": true,
+            "useZabbixValueMapping": false
+          },
+          "table": {
+            "skipEmptyValues": false
+          }
+        }
+      ],
+      "maxDataPoints": 10000,
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "decimals": 1,
+          "noValue": "N/A",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#2dd4bf"
+          }
+        },
+        "overrides": []
+      },
+      "timeFrom": "15m",
+      "hideTimeOverride": true,
+      "description": "Current RX and TX divided independently by manually entered capacity in the selected unit. 0 = unset.",
+      "transformations": [
+        {
+          "id": "reduce",
+          "options": {
+            "mode": "seriesToRows",
+            "reducers": [
+              "lastNotNull"
+            ],
+            "labelsToFields": false,
+            "includeTimeField": false
+          }
+        },
+        {
+          "id": "filterByValue",
+          "options": {
+            "type": "include",
+            "match": "all",
+            "filters": [
+              {
+                "fieldName": "Last *",
+                "config": {
+                  "id": "greater",
+                  "options": {
+                    "value": 0
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "mode": "binary",
+            "alias": "Rate bps",
+            "replaceFields": false,
+            "binary": {
+              "left": {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Last *"
+                }
+              },
+              "operator": "-",
+              "right": {
+                "fixed": "1"
+              }
+            }
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "mode": "binary",
+            "alias": "Rate in selected unit",
+            "replaceFields": false,
+            "binary": {
+              "left": {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Rate bps"
+                }
+              },
+              "operator": "/",
+              "right": {
+                "fixed": "${unit2:raw}"
+              }
+            }
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "mode": "binary",
+            "alias": "Zero",
+            "replaceFields": false,
+            "binary": {
+              "left": {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Rate in selected unit"
+                }
+              },
+              "operator": "*",
+              "right": {
+                "fixed": "0"
+              }
+            }
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "mode": "binary",
+            "alias": "Capacity",
+            "replaceFields": false,
+            "binary": {
+              "left": {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Zero"
+                }
+              },
+              "operator": "+",
+              "right": {
+                "fixed": "${capacity2:raw}"
+              }
+            }
+          }
+        },
+        {
+          "id": "filterByValue",
+          "options": {
+            "type": "include",
+            "match": "all",
+            "filters": [
+              {
+                "fieldName": "Capacity",
+                "config": {
+                  "id": "greater",
+                  "options": {
+                    "value": 0
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "mode": "binary",
+            "alias": "Utilization",
+            "replaceFields": false,
+            "binary": {
+              "left": {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Rate in selected unit"
+                }
+              },
+              "operator": "/",
+              "right": {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Capacity"
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Last *": true,
+              "Rate bps": true,
+              "Zero": true,
+              "Capacity": true,
+              "Rate in selected unit": true
+            },
+            "indexByName": {
+              "Field": 0,
+              "Utilization": 1
+            },
+            "renameByName": {
+              "Field": "Direction"
+            }
+          }
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [],
+          "fields": "/^Utilization$/",
+          "values": true
+        },
+        "displayMode": "basic",
+        "orientation": "horizontal",
+        "valueMode": "text",
+        "showUnfilled": true,
+        "namePlacement": "left",
+        "minVizHeight": 16,
+        "minVizWidth": 8,
+        "sizing": "auto",
+        "legend": {
+          "showLegend": false
+        }
+      }
+    },
+    {
+      "id": 6,
+      "title": "$isp2 · Peak RX / TX",
+      "type": "stat",
+      "datasource": {
+        "type": "alexanderzobnin-zabbix-datasource",
+        "uid": "zabbix-lab"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "alexanderzobnin-zabbix-datasource",
+            "uid": "zabbix-lab"
+          },
+          "queryType": "0",
+          "group": {
+            "filter": "${devtype:raw}"
+          },
+          "host": {
+            "filter": "$host2"
+          },
+          "application": {
+            "filter": ""
+          },
+          "itemTag": {
+            "filter": "$iface2"
+          },
+          "item": {
+            "filter": "/^Interface .*: Bits received$/"
+          },
+          "functions": [
+            {
+              "def": {
+                "name": "trendValue",
+                "category": "Trends",
+                "params": [
+                  {
+                    "name": "type",
+                    "type": "string",
+                    "options": [
+                      "avg",
+                      "min",
+                      "max"
+                    ]
+                  }
+                ],
+                "defaultParams": [
+                  "avg"
+                ]
+              },
+              "params": [
+                "max"
+              ],
+              "text": "trendValue(max)",
+              "added": false
+            },
+            {
+              "def": {
+                "name": "removeBelowValue",
+                "category": "Filter",
+                "params": [
+                  {
+                    "name": "number",
+                    "type": "float"
+                  }
+                ],
+                "defaultParams": [
+                  0
+                ]
+              },
+              "params": [
+                "0"
+              ],
+              "text": "removeBelowValue(0)",
+              "added": false
+            },
+            {
+              "def": {
+                "name": "setAlias",
+                "category": "Alias",
+                "params": [
+                  {
+                    "name": "alias",
+                    "type": "string"
+                  }
+                ],
+                "defaultParams": []
+              },
+              "params": [
+                "Inbound"
+              ],
+              "text": "setAlias(Inbound)",
+              "added": false
+            }
+          ],
+          "proxy": {
+            "filter": ""
+          },
+          "trigger": {
+            "filter": ""
+          },
+          "tags": {
+            "filter": ""
+          },
+          "macro": {
+            "filter": ""
+          },
+          "options": {
+            "showDisabledItems": false,
+            "skipEmptyValues": false,
+            "disableDataAlignment": true,
+            "useZabbixValueMapping": false
+          },
+          "table": {
+            "skipEmptyValues": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "alexanderzobnin-zabbix-datasource",
+            "uid": "zabbix-lab"
+          },
+          "queryType": "0",
+          "group": {
+            "filter": "${devtype:raw}"
+          },
+          "host": {
+            "filter": "$host2"
+          },
+          "application": {
+            "filter": ""
+          },
+          "itemTag": {
+            "filter": "$iface2"
+          },
+          "item": {
+            "filter": "/^Interface .*: Bits sent$/"
+          },
+          "functions": [
+            {
+              "def": {
+                "name": "trendValue",
+                "category": "Trends",
+                "params": [
+                  {
+                    "name": "type",
+                    "type": "string",
+                    "options": [
+                      "avg",
+                      "min",
+                      "max"
+                    ]
+                  }
+                ],
+                "defaultParams": [
+                  "avg"
+                ]
+              },
+              "params": [
+                "max"
+              ],
+              "text": "trendValue(max)",
+              "added": false
+            },
+            {
+              "def": {
+                "name": "removeBelowValue",
+                "category": "Filter",
+                "params": [
+                  {
+                    "name": "number",
+                    "type": "float"
+                  }
+                ],
+                "defaultParams": [
+                  0
+                ]
+              },
+              "params": [
+                "0"
+              ],
+              "text": "removeBelowValue(0)",
+              "added": false
+            },
+            {
+              "def": {
+                "name": "setAlias",
+                "category": "Alias",
+                "params": [
+                  {
+                    "name": "alias",
+                    "type": "string"
+                  }
+                ],
+                "defaultParams": []
+              },
+              "params": [
+                "Outbound"
+              ],
+              "text": "setAlias(Outbound)",
+              "added": false
+            }
+          ],
+          "proxy": {
+            "filter": ""
+          },
+          "trigger": {
+            "filter": ""
+          },
+          "tags": {
+            "filter": ""
+          },
+          "macro": {
+            "filter": ""
+          },
+          "options": {
+            "showDisabledItems": false,
+            "skipEmptyValues": false,
+            "disableDataAlignment": true,
+            "useZabbixValueMapping": false
+          },
+          "table": {
+            "skipEmptyValues": false
+          }
+        }
+      ],
+      "maxDataPoints": 10000,
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bps",
+          "min": 0,
+          "decimals": 2,
+          "noValue": "N/A"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Inbound"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#2dd4bf"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Outbound"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#2dd4bf"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "description": "Highest received sample in the selected time range (Zabbix trend maximum for longer periods).",
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "max"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "wideLayout": false
+      }
+    },
+    {
+      "id": 7,
+      "title": "Branch — ISP traffic & capacity",
+      "type": "timeseries",
+      "datasource": {
+        "type": "alexanderzobnin-zabbix-datasource",
+        "uid": "zabbix-lab"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 24,
+        "h": 18
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "alexanderzobnin-zabbix-datasource",
+            "uid": "zabbix-lab"
+          },
+          "queryType": "0",
+          "group": {
+            "filter": "${devtype:raw}"
+          },
+          "host": {
+            "filter": "$host1"
+          },
+          "application": {
+            "filter": ""
+          },
+          "itemTag": {
+            "filter": "$iface1"
+          },
+          "item": {
+            "filter": "/^Interface .*: Bits received$/"
+          },
+          "functions": [
+            {
+              "def": {
+                "name": "trendValue",
+                "category": "Trends",
+                "params": [
+                  {
+                    "name": "type",
+                    "type": "string",
+                    "options": [
+                      "avg",
+                      "min",
+                      "max"
+                    ]
+                  }
+                ],
+                "defaultParams": [
+                  "avg"
+                ]
+              },
+              "params": [
+                "max"
+              ],
+              "text": "trendValue(max)",
+              "added": false
+            },
+            {
+              "def": {
+                "name": "removeBelowValue",
+                "category": "Filter",
+                "params": [
+                  {
+                    "name": "number",
+                    "type": "float"
+                  }
+                ],
+                "defaultParams": [
+                  0
+                ]
+              },
+              "params": [
+                "0"
+              ],
+              "text": "removeBelowValue(0)",
+              "added": false
+            },
+            {
+              "def": {
+                "name": "setAlias",
+                "category": "Alias",
+                "params": [
+                  {
+                    "name": "alias",
+                    "type": "string"
+                  }
+                ],
+                "defaultParams": []
+              },
+              "params": [
+                "ISP 1 RX"
+              ],
+              "text": "setAlias(ISP 1 RX)",
+              "added": false
+            }
+          ],
+          "proxy": {
+            "filter": ""
+          },
+          "trigger": {
+            "filter": ""
+          },
+          "tags": {
+            "filter": ""
+          },
+          "macro": {
+            "filter": ""
+          },
+          "options": {
+            "showDisabledItems": false,
+            "skipEmptyValues": false,
+            "disableDataAlignment": true,
+            "useZabbixValueMapping": false
+          },
+          "table": {
+            "skipEmptyValues": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "alexanderzobnin-zabbix-datasource",
+            "uid": "zabbix-lab"
+          },
+          "queryType": "0",
+          "group": {
+            "filter": "${devtype:raw}"
+          },
+          "host": {
+            "filter": "$host1"
+          },
+          "application": {
+            "filter": ""
+          },
+          "itemTag": {
+            "filter": "$iface1"
+          },
+          "item": {
+            "filter": "/^Interface .*: Bits sent$/"
+          },
+          "functions": [
+            {
+              "def": {
+                "name": "trendValue",
+                "category": "Trends",
+                "params": [
+                  {
+                    "name": "type",
+                    "type": "string",
+                    "options": [
+                      "avg",
+                      "min",
+                      "max"
+                    ]
+                  }
+                ],
+                "defaultParams": [
+                  "avg"
+                ]
+              },
+              "params": [
+                "max"
+              ],
+              "text": "trendValue(max)",
+              "added": false
+            },
+            {
+              "def": {
+                "name": "removeBelowValue",
+                "category": "Filter",
+                "params": [
+                  {
+                    "name": "number",
+                    "type": "float"
+                  }
+                ],
+                "defaultParams": [
+                  0
+                ]
+              },
+              "params": [
+                "0"
+              ],
+              "text": "removeBelowValue(0)",
+              "added": false
+            },
+            {
+              "def": {
+                "name": "setAlias",
+                "category": "Alias",
+                "params": [
+                  {
+                    "name": "alias",
+                    "type": "string"
+                  }
+                ],
+                "defaultParams": []
+              },
+              "params": [
+                "ISP 1 TX"
+              ],
+              "text": "setAlias(ISP 1 TX)",
               "added": false
             }
           ],
@@ -1266,9 +2630,9 @@
                 ]
               },
               "params": [
-                "1000000000"
+                "${unit1:raw}"
               ],
-              "text": "scale(1000000000)",
+              "text": "scale(${unit1:raw})",
               "added": false
             },
             {
@@ -1284,206 +2648,9 @@
                 "defaultParams": []
               },
               "params": [
-                "Configured capacity"
+                "ISP 1 Capacity"
               ],
-              "text": "setAlias(Configured capacity)",
-              "added": false
-            }
-          ],
-          "proxy": {
-            "filter": ""
-          },
-          "trigger": {
-            "filter": ""
-          },
-          "tags": {
-            "filter": ""
-          },
-          "macro": {
-            "filter": ""
-          },
-          "options": {
-            "showDisabledItems": false,
-            "skipEmptyValues": false,
-            "disableDataAlignment": true,
-            "useZabbixValueMapping": false
-          },
-          "table": {
-            "skipEmptyValues": false
-          }
-        }
-      ],
-      "maxDataPoints": 10000,
-      "fieldConfig": {
-        "defaults": {
-          "unit": "bps",
-          "min": 0,
-          "decimals": 2,
-          "noValue": "N/A",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 2,
-            "fillOpacity": 12,
-            "showPoints": "never",
-            "spanNulls": false,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Inbound"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#60a5fa"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Outbound"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#2dd4bf"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Configured capacity"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#d9a441"
-                }
-              },
-              {
-                "id": "custom.lineStyle",
-                "value": {
-                  "fill": "dash",
-                  "dash": [
-                    8,
-                    6
-                  ]
-                }
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              }
-            ]
-          }
-        ]
-      },
-      "description": "Positive inbound and outbound; amber dashed capacity reference from the configured Gbps value (only where RX samples exist). Max is the maximum returned sample; Zabbix trend maxima used for longer ranges. No hard axis ceiling.",
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true,
-          "calcs": [
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      }
-    },
-    {
-      "id": 4,
-      "title": "$host2 · ${iface2:text} — Current",
-      "type": "stat",
-      "datasource": {
-        "type": "alexanderzobnin-zabbix-datasource",
-        "uid": "zabbix-lab"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 0,
-        "w": 7,
-        "h": 6
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "alexanderzobnin-zabbix-datasource",
-            "uid": "zabbix-lab"
-          },
-          "queryType": "0",
-          "group": {
-            "filter": "${devtype:raw}"
-          },
-          "host": {
-            "filter": "$host2"
-          },
-          "application": {
-            "filter": ""
-          },
-          "itemTag": {
-            "filter": "$iface2"
-          },
-          "item": {
-            "filter": "/^Interface .*: Bits received$/"
-          },
-          "functions": [
-            {
-              "def": {
-                "name": "removeBelowValue",
-                "category": "Filter",
-                "params": [
-                  {
-                    "name": "number",
-                    "type": "float"
-                  }
-                ],
-                "defaultParams": [
-                  0
-                ]
-              },
-              "params": [
-                "0"
-              ],
-              "text": "removeBelowValue(0)",
-              "added": false
-            },
-            {
-              "def": {
-                "name": "setAlias",
-                "category": "Alias",
-                "params": [
-                  {
-                    "name": "alias",
-                    "type": "string"
-                  }
-                ],
-                "defaultParams": []
-              },
-              "params": [
-                "Inbound"
-              ],
-              "text": "setAlias(Inbound)",
+              "text": "setAlias(ISP 1 Capacity)",
               "added": false
             }
           ],
@@ -1510,607 +2677,7 @@
           }
         },
         {
-          "refId": "B",
-          "datasource": {
-            "type": "alexanderzobnin-zabbix-datasource",
-            "uid": "zabbix-lab"
-          },
-          "queryType": "0",
-          "group": {
-            "filter": "${devtype:raw}"
-          },
-          "host": {
-            "filter": "$host2"
-          },
-          "application": {
-            "filter": ""
-          },
-          "itemTag": {
-            "filter": "$iface2"
-          },
-          "item": {
-            "filter": "/^Interface .*: Bits sent$/"
-          },
-          "functions": [
-            {
-              "def": {
-                "name": "removeBelowValue",
-                "category": "Filter",
-                "params": [
-                  {
-                    "name": "number",
-                    "type": "float"
-                  }
-                ],
-                "defaultParams": [
-                  0
-                ]
-              },
-              "params": [
-                "0"
-              ],
-              "text": "removeBelowValue(0)",
-              "added": false
-            },
-            {
-              "def": {
-                "name": "setAlias",
-                "category": "Alias",
-                "params": [
-                  {
-                    "name": "alias",
-                    "type": "string"
-                  }
-                ],
-                "defaultParams": []
-              },
-              "params": [
-                "Outbound"
-              ],
-              "text": "setAlias(Outbound)",
-              "added": false
-            }
-          ],
-          "proxy": {
-            "filter": ""
-          },
-          "trigger": {
-            "filter": ""
-          },
-          "tags": {
-            "filter": ""
-          },
-          "macro": {
-            "filter": ""
-          },
-          "options": {
-            "showDisabledItems": false,
-            "skipEmptyValues": false,
-            "disableDataAlignment": true,
-            "useZabbixValueMapping": false
-          },
-          "table": {
-            "skipEmptyValues": false
-          }
-        }
-      ],
-      "maxDataPoints": 10000,
-      "fieldConfig": {
-        "defaults": {
-          "unit": "bps",
-          "min": 0,
-          "decimals": 2,
-          "noValue": "N/A"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Inbound"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#60a5fa"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Outbound"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#2dd4bf"
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "description": "Latest non-negative sample within the last 15 minutes. No data is not zero.",
-      "timeFrom": "15m",
-      "hideTimeOverride": true,
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "center",
-        "textMode": "value_and_name",
-        "orientation": "vertical",
-        "wideLayout": false
-      }
-    },
-    {
-      "id": 5,
-      "title": "Utilization · Max $capacity2 Gbps",
-      "type": "bargauge",
-      "datasource": {
-        "type": "alexanderzobnin-zabbix-datasource",
-        "uid": "zabbix-lab"
-      },
-      "gridPos": {
-        "x": 19,
-        "y": 0,
-        "w": 5,
-        "h": 6
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "alexanderzobnin-zabbix-datasource",
-            "uid": "zabbix-lab"
-          },
-          "queryType": "0",
-          "group": {
-            "filter": "${devtype:raw}"
-          },
-          "host": {
-            "filter": "$host2"
-          },
-          "application": {
-            "filter": ""
-          },
-          "itemTag": {
-            "filter": "$iface2"
-          },
-          "item": {
-            "filter": "/^Interface .*: Bits received$/"
-          },
-          "functions": [
-            {
-              "def": {
-                "name": "removeBelowValue",
-                "category": "Filter",
-                "params": [
-                  {
-                    "name": "number",
-                    "type": "float"
-                  }
-                ],
-                "defaultParams": [
-                  0
-                ]
-              },
-              "params": [
-                "0"
-              ],
-              "text": "removeBelowValue(0)",
-              "added": false
-            },
-            {
-              "def": {
-                "name": "offset",
-                "category": "Transform",
-                "params": [
-                  {
-                    "name": "delta",
-                    "type": "float",
-                    "options": [
-                      -100,
-                      100
-                    ]
-                  }
-                ],
-                "defaultParams": [
-                  100
-                ]
-              },
-              "params": [
-                "1"
-              ],
-              "text": "offset(1)",
-              "added": false
-            },
-            {
-              "def": {
-                "name": "setAlias",
-                "category": "Alias",
-                "params": [
-                  {
-                    "name": "alias",
-                    "type": "string"
-                  }
-                ],
-                "defaultParams": []
-              },
-              "params": [
-                "Inbound"
-              ],
-              "text": "setAlias(Inbound)",
-              "added": false
-            }
-          ],
-          "proxy": {
-            "filter": ""
-          },
-          "trigger": {
-            "filter": ""
-          },
-          "tags": {
-            "filter": ""
-          },
-          "macro": {
-            "filter": ""
-          },
-          "options": {
-            "showDisabledItems": false,
-            "skipEmptyValues": false,
-            "disableDataAlignment": true,
-            "useZabbixValueMapping": false
-          },
-          "table": {
-            "skipEmptyValues": false
-          }
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "alexanderzobnin-zabbix-datasource",
-            "uid": "zabbix-lab"
-          },
-          "queryType": "0",
-          "group": {
-            "filter": "${devtype:raw}"
-          },
-          "host": {
-            "filter": "$host2"
-          },
-          "application": {
-            "filter": ""
-          },
-          "itemTag": {
-            "filter": "$iface2"
-          },
-          "item": {
-            "filter": "/^Interface .*: Bits sent$/"
-          },
-          "functions": [
-            {
-              "def": {
-                "name": "removeBelowValue",
-                "category": "Filter",
-                "params": [
-                  {
-                    "name": "number",
-                    "type": "float"
-                  }
-                ],
-                "defaultParams": [
-                  0
-                ]
-              },
-              "params": [
-                "0"
-              ],
-              "text": "removeBelowValue(0)",
-              "added": false
-            },
-            {
-              "def": {
-                "name": "offset",
-                "category": "Transform",
-                "params": [
-                  {
-                    "name": "delta",
-                    "type": "float",
-                    "options": [
-                      -100,
-                      100
-                    ]
-                  }
-                ],
-                "defaultParams": [
-                  100
-                ]
-              },
-              "params": [
-                "1"
-              ],
-              "text": "offset(1)",
-              "added": false
-            },
-            {
-              "def": {
-                "name": "setAlias",
-                "category": "Alias",
-                "params": [
-                  {
-                    "name": "alias",
-                    "type": "string"
-                  }
-                ],
-                "defaultParams": []
-              },
-              "params": [
-                "Outbound"
-              ],
-              "text": "setAlias(Outbound)",
-              "added": false
-            }
-          ],
-          "proxy": {
-            "filter": ""
-          },
-          "trigger": {
-            "filter": ""
-          },
-          "tags": {
-            "filter": ""
-          },
-          "macro": {
-            "filter": ""
-          },
-          "options": {
-            "showDisabledItems": false,
-            "skipEmptyValues": false,
-            "disableDataAlignment": true,
-            "useZabbixValueMapping": false
-          },
-          "table": {
-            "skipEmptyValues": false
-          }
-        }
-      ],
-      "maxDataPoints": 10000,
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit",
-          "min": 0,
-          "max": 1,
-          "decimals": 1,
-          "noValue": "N/A",
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "#60a5fa"
-          }
-        },
-        "overrides": []
-      },
-      "timeFrom": "15m",
-      "hideTimeOverride": true,
-      "description": "Latest RX and TX independently divided by the user-entered Gbps capacity. Zero capacity is unset. Values above 100% remain visible numerically.",
-      "transformations": [
-        {
-          "id": "reduce",
-          "options": {
-            "mode": "seriesToRows",
-            "reducers": [
-              "lastNotNull"
-            ],
-            "labelsToFields": false,
-            "includeTimeField": false
-          }
-        },
-        {
-          "id": "filterByValue",
-          "options": {
-            "type": "include",
-            "match": "all",
-            "filters": [
-              {
-                "fieldName": "Last *",
-                "config": {
-                  "id": "greater",
-                  "options": {
-                    "value": 0
-                  }
-                }
-              }
-            ]
-          }
-        },
-        {
-          "id": "calculateField",
-          "options": {
-            "mode": "binary",
-            "alias": "Rate bps",
-            "replaceFields": false,
-            "binary": {
-              "left": {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Last *"
-                }
-              },
-              "operator": "-",
-              "right": {
-                "fixed": "1"
-              }
-            }
-          }
-        },
-        {
-          "id": "calculateField",
-          "options": {
-            "mode": "binary",
-            "alias": "Rate Gbps",
-            "replaceFields": false,
-            "binary": {
-              "left": {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Rate bps"
-                }
-              },
-              "operator": "/",
-              "right": {
-                "fixed": "1000000000"
-              }
-            }
-          }
-        },
-        {
-          "id": "calculateField",
-          "options": {
-            "mode": "binary",
-            "alias": "Zero",
-            "replaceFields": false,
-            "binary": {
-              "left": {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Rate Gbps"
-                }
-              },
-              "operator": "*",
-              "right": {
-                "fixed": "0"
-              }
-            }
-          }
-        },
-        {
-          "id": "calculateField",
-          "options": {
-            "mode": "binary",
-            "alias": "Capacity",
-            "replaceFields": false,
-            "binary": {
-              "left": {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Zero"
-                }
-              },
-              "operator": "+",
-              "right": {
-                "fixed": "${capacity2:raw}"
-              }
-            }
-          }
-        },
-        {
-          "id": "filterByValue",
-          "options": {
-            "type": "include",
-            "match": "all",
-            "filters": [
-              {
-                "fieldName": "Capacity",
-                "config": {
-                  "id": "greater",
-                  "options": {
-                    "value": 0
-                  }
-                }
-              }
-            ]
-          }
-        },
-        {
-          "id": "calculateField",
-          "options": {
-            "mode": "binary",
-            "alias": "Utilization",
-            "replaceFields": false,
-            "binary": {
-              "left": {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Rate Gbps"
-                }
-              },
-              "operator": "/",
-              "right": {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Capacity"
-                }
-              }
-            }
-          }
-        },
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Last *": true,
-              "Rate bps": true,
-              "Rate Gbps": true,
-              "Zero": true,
-              "Capacity": true
-            },
-            "indexByName": {
-              "Field": 0,
-              "Utilization": 1
-            },
-            "renameByName": {
-              "Field": "Direction"
-            }
-          }
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [],
-          "fields": "/^Utilization$/",
-          "values": true
-        },
-        "displayMode": "basic",
-        "orientation": "horizontal",
-        "valueMode": "text",
-        "showUnfilled": true,
-        "namePlacement": "left",
-        "minVizHeight": 16,
-        "minVizWidth": 8,
-        "sizing": "auto",
-        "legend": {
-          "showLegend": false
-        }
-      }
-    },
-    {
-      "id": 6,
-      "title": "$host2 · ${iface2:text} — Traffic history",
-      "type": "timeseries",
-      "datasource": {
-        "type": "alexanderzobnin-zabbix-datasource",
-        "uid": "zabbix-lab"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 6,
-        "w": 12,
-        "h": 14
-      },
-      "targets": [
-        {
-          "refId": "A",
+          "refId": "D",
           "datasource": {
             "type": "alexanderzobnin-zabbix-datasource",
             "uid": "zabbix-lab"
@@ -2190,9 +2757,9 @@
                 "defaultParams": []
               },
               "params": [
-                "Inbound"
+                "ISP 2 RX"
               ],
-              "text": "setAlias(Inbound)",
+              "text": "setAlias(ISP 2 RX)",
               "added": false
             }
           ],
@@ -2219,7 +2786,7 @@
           }
         },
         {
-          "refId": "B",
+          "refId": "E",
           "datasource": {
             "type": "alexanderzobnin-zabbix-datasource",
             "uid": "zabbix-lab"
@@ -2299,9 +2866,9 @@
                 "defaultParams": []
               },
               "params": [
-                "Outbound"
+                "ISP 2 TX"
               ],
-              "text": "setAlias(Outbound)",
+              "text": "setAlias(ISP 2 TX)",
               "added": false
             }
           ],
@@ -2328,7 +2895,7 @@
           }
         },
         {
-          "refId": "C",
+          "refId": "F",
           "datasource": {
             "type": "alexanderzobnin-zabbix-datasource",
             "uid": "zabbix-lab"
@@ -2461,9 +3028,9 @@
                 ]
               },
               "params": [
-                "1000000000"
+                "${unit2:raw}"
               ],
-              "text": "scale(1000000000)",
+              "text": "scale(${unit2:raw})",
               "added": false
             },
             {
@@ -2479,9 +3046,9 @@
                 "defaultParams": []
               },
               "params": [
-                "Configured capacity"
+                "ISP 2 Capacity"
               ],
-              "text": "setAlias(Configured capacity)",
+              "text": "setAlias(ISP 2 Capacity)",
               "added": false
             }
           ],
@@ -2518,7 +3085,7 @@
           "custom": {
             "drawStyle": "line",
             "lineWidth": 2,
-            "fillOpacity": 12,
+            "fillOpacity": 0,
             "showPoints": "never",
             "spanNulls": false,
             "stacking": {
@@ -2531,7 +3098,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Inbound"
+              "options": "ISP 1 RX"
             },
             "properties": [
               {
@@ -2540,13 +3107,79 @@
                   "mode": "fixed",
                   "fixedColor": "#60a5fa"
                 }
+              },
+              {
+                "id": "displayName",
+                "value": "${isp1:text} RX"
               }
             ]
           },
           {
             "matcher": {
               "id": "byName",
-              "options": "Outbound"
+              "options": "ISP 1 TX"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#60a5fa"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "${isp1:text} TX"
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    8,
+                    4
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ISP 1 Capacity"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#60a5fa"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "${isp1:text} Capacity"
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    2,
+                    5
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ISP 2 RX"
             },
             "properties": [
               {
@@ -2555,21 +3188,29 @@
                   "mode": "fixed",
                   "fixedColor": "#2dd4bf"
                 }
+              },
+              {
+                "id": "displayName",
+                "value": "${isp2:text} RX"
               }
             ]
           },
           {
             "matcher": {
               "id": "byName",
-              "options": "Configured capacity"
+              "options": "ISP 2 TX"
             },
             "properties": [
               {
                 "id": "color",
                 "value": {
                   "mode": "fixed",
-                  "fixedColor": "#d9a441"
+                  "fixedColor": "#2dd4bf"
                 }
+              },
+              {
+                "id": "displayName",
+                "value": "${isp2:text} TX"
               },
               {
                 "id": "custom.lineStyle",
@@ -2577,25 +3218,55 @@
                   "fill": "dash",
                   "dash": [
                     8,
-                    6
+                    4
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ISP 2 Capacity"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#2dd4bf"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "${isp2:text} Capacity"
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    2,
+                    5
                   ]
                 }
               },
               {
-                "id": "custom.fillOpacity",
-                "value": 0
+                "id": "custom.lineWidth",
+                "value": 1
               }
             ]
           }
         ]
       },
-      "description": "Positive inbound and outbound; amber dashed capacity reference from the configured Gbps value (only where RX samples exist). Max is the maximum returned sample; Zabbix trend maxima used for longer ranges. No hard axis ceiling.",
+      "description": "Two independent ISP links on one shared positive bit/s axis. Solid RX, dashed TX, dotted provisioned capacity. Capacity is a reference series, not a hard axis limit; it is absent if unset or RX has no data. Colors distinguish ISP slots.",
       "options": {
         "legend": {
           "displayMode": "table",
           "placement": "bottom",
           "showLegend": true,
           "calcs": [
+            "lastNotNull",
             "max"
           ]
         },
