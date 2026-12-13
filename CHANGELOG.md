@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.10.0
+
+- Add independent NOC — Link Capacity (`noc-link-capacity`): two independently selected interfaces, manual Gbps capacity, current RX/TX, utilization bars and positive traffic history with capacity reference.
+- Uses existing `install.sh --dashboard noc-link-capacity`; no existing dashboards or installer changes.
+- Production Zabbix and real Grafana rendering not validated.
+
 ## 2.9.0
 
 - New NOC dashboards need only a generator and its JSON: `tools/noc-dashboard-template.py`, invariants test for every NOC dashboard,
