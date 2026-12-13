@@ -1,16 +1,9 @@
-# NOC — Link Capacity
+# NOC — Link Capacity (Branch ISP Wallboard)
 
-Independent dashboard UID: `noc-link-capacity`. Two links side by side, 16:9 wallboard, 3-hour default, 30-second refresh. No other dashboard is changed.
+UID: `noc-link-capacity` (same as previous release). Only this dashboard is updated. Two ISP slots; no HQ assumptions.
 
-After installing this dashboard alone, select Device Type, then the Device and Interface for each link independently. The dropdowns use the repository's Zabbix host and interface-tag discovery; traffic names match the existing template (`Interface …: Bits received`, `Interface …: Bits sent`). The selected interface must expose these two items in bit/s.
+Choose each ISP's **Name**, **Device**, **Interface**, **Max**, and **Unit**. Unit is independent: Mbps or Gbps. Enter a positive number with no suffix; zero = capacity not configured. Example only: 50 Mbps, 40 Mbps. No real circuit capacity is included. Changing unit changes the meaning of the entered number (e.g. 50 Mbps vs 50 Gbps); verify both before saving. An older saved URL without unit variables may contain capacities formerly entered in Gbps; re-enter both capacities and units after upgrade. Bookmark a new configured URL or save current variable values if available. Do not store internal values in Git.
 
-In **Max (Gbps)** enter the real provisioned capacity for each link, e.g. 50 and 40 (illustrative only), or 0.5 for 500 Mbps. Use positive decimals without unit suffixes, commas, or expressions. Zero means not configured. Do not use a negative or nonnumeric value. No physical speed or actual capacity is assumed. Select independent links deliberately; no aggregate is calculated. Save the dashboard with current variable values if Grafana offers that option, or bookmark the URL after selecting the values. A repository reimport may reset saved variables; keep the bookmarked configuration in the private environment, not GitHub.
+Top: current RX/TX, utilization, peak RX/TX for each ISP. ISP 1 blue, ISP 2 teal. Bottom: one wide graph; solid RX, dashed TX, dotted capacity in each ISP's color. Raw measurements remain bit/s and Grafana formats units automatically. Each capacity is value × selected unit multiplier. No hard maximum, no mirrored traffic, no health monitoring. Reference series depends on the selected RX data; if absent or capacity unset it is not available. Utilization divides each direction separately; no summed RX+TX percentage. Peaks are max returned samples, not guaranteed sub-polling peaks.
 
-Current values use the latest non-negative sample in the last 15 minutes. Utilization is the current rate divided by the entered capacity for each direction independently; the normalized bars use a fixed 0–100% scale. History shows both directions above zero, peak in the legend, and a dashed capacity reference derived from the RX series. The reference is unavailable without RX samples, not a fabricated measurement. The graph has no hard upper bound.
-
-After review and merge, use the existing single-dashboard installation:
-```bash
-sudo ./install.sh --dashboard noc-link-capacity
-```
-
-Use Kiosk Mode for the display. Verify on Grafana/Zabbix: the dropdowns resolve the exact real items; current zero is different from no data; the two independent capacity textboxes update the percentage and reference; 0 capacity yields N/A for utilization; >100% remains visible; and the 1920×1080 layout fits. The Zabbix plugin variable-in-function interpolation and Grafana transformations must be checked with the deployed versions. Do not deploy to production until validated.
+Installation after validation: `./install.sh --dashboard noc-link-capacity` from the updated branch/release. No other dashboard or installer changes. Real Grafana validation: check both independent unit choices, max lines, zero and missing samples, percentage greater than 100, names in legend, and wallboard fit. No production Zabbix access assumed.
