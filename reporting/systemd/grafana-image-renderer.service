@@ -5,11 +5,15 @@ After=network.target
 [Service]
 User=grafana-report
 Group=grafana-report
+Slice=netreporting.slice
 EnvironmentFile=@ETC@/renderer.env
 ExecStart=@OPT@/grafana-image-renderer server
 Restart=on-failure
 RestartSec=5
-MemoryMax=2G
+Nice=10
+CPUQuota=150%
+MemoryMax=1536M
+TasksMax=400
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

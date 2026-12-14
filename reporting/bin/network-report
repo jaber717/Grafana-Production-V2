@@ -1,23 +1,31 @@
 #!/usr/bin/python3
-# network-report: renders existing Grafana dashboards to PDF (Dashboard Reporter plugin) and emails them.
-#   network-report daily|weekly|monthly [--to ADDR[,ADDR]] [--no-send] [--force] [--date YYYY-MM-DD]
-#   network-report check            (config, Grafana, plugin, Zabbix canary, SMTP reachability; sends nothing)
-# Windows are computed in Asia/Riyadh (UTC+3, no DST): daily = yesterday; weekly = last full Friday-Thursday week
-# (produced on Friday); monthly = previous calendar month. Exit: 0 ok, 1 failed (nothing mailed), 2 partial (mailed with warning).
-# Status lines for journald: REPORT_STATUS=START|OK|PARTIAL|FAILED|SKIPPED
-import sys, os, json, ssl, time, smtplib, argparse, urllib.request, urllib.error, urllib.parse
+# network-report v2: renders the NOC dashboards to PDF (Dashboard Reporter plugin), validates the monitoring data behind them,
+# and mails an executive HTML summary with the PDFs attached.
+#   network-report daily|weekly|monthly [--to A,B] [--no-send] [--no-pdf] [--date YYYY-MM-DD]
+#   network-report check                 read-only: config, Grafana, discovery, Zabbix API methods, disk/load gates, SMTP
+#   network-report data daily|weekly|monthly [--date D] [--html FILE]   data + HTML only (no PDF, no mail)
+# Windows (Asia/Riyadh, UTC+3, no DST): daily = yesterday; weekly = last full Fri-Thu week; monthly = previous month.
+# Exit: 0 ok, 1 failed (failure notice mailed), 2 partial/incomplete (mailed, marked INCOMPLETE).
+# journald status lines: REPORT_STATUS=START|OK|PARTIAL|FAILED|SKIPPED ...
+import sys, os, re, json, ssl, time, fcntl, shutil, signal, smtplib, argparse, urllib.request, urllib.error, urllib.parse
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
+from html import escape as esc
 
-TZ = timezone(timedelta(hours=3))          # Asia/Riyadh: fixed offset, no DST
+TZ = timezone(timedelta(hours=3))
 CONF = os.environ.get("NETWORK_REPORT_CONF", "/etc/grafana-reporting/reporting.conf")
 PLUGIN = "mahendrapaipuri-dashboardreporter-app"
 ZBX_TYPE = "alexanderzobnin-zabbix-datasource"
-DEFAULT_DASH = "noc-command-center,noc-device-health,noc-network-traffic,noc-internet,noc-wan"
+PREFERRED = ["noc-command-center", "noc-device-health", "noc-network-traffic", "noc-internet", "noc-wan", "noc-wan-overview"]
+NA = "N/A"
 
 
 def say(level, msg):
     print("<%d>%s" % (level, msg), flush=True)
+
+
+class Fail(Exception):
+    pass
 
 
 def load_conf(path):
@@ -35,13 +43,19 @@ def load_conf(path):
     return c
 
 
+def num(conf, key, default):
+    try:
+        return float(conf.get(key, "") or default)
+    except ValueError:
+        return float(default)
+
+
 def window(kind, now):
-    """(start, end, label) as aware datetimes in Riyadh; end exclusive."""
     today = now.astimezone(TZ).replace(hour=0, minute=0, second=0, microsecond=0)
     if kind == "daily":
         s, e = today - timedelta(days=1), today
         return s, e, s.strftime("%Y-%m-%d")
-    if kind == "weekly":                      # Friday=4 ... Thursday; end = most recent Friday 00:00 (today if Friday)
+    if kind == "weekly":
         e = today - timedelta(days=(today.weekday() - 4) % 7)
         s = e - timedelta(days=7)
         return s, e, "%s_to_%s" % (s.strftime("%Y-%m-%d"), (e - timedelta(days=1)).strftime("%Y-%m-%d"))
@@ -52,6 +66,143 @@ def window(kind, now):
     raise ValueError(kind)
 
 
+# ---------------------------------------------------------------- protection: lock, disk, load
+class Lock:
+    """One reporting job at a time on the host (daily/weekly/monthly share it). Waits, then gives up; never queues forever."""
+    def __init__(self, path, wait):
+        self.path, self.wait, self.f = path, wait, None
+
+    def __enter__(self):
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            self.f = open(self.path, "a+")
+        except OSError as ex:
+            raise Fail("cannot open the lock file %s: %s" % (self.path, ex))
+        end = time.time() + self.wait
+        while True:
+            try:
+                fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.f.seek(0); self.f.truncate(); self.f.write("%d %s\n" % (os.getpid(), datetime.now(TZ).isoformat())); self.f.flush()
+                return self
+            except OSError:
+                if time.time() >= end:
+                    self.f.close()
+                    raise Fail("another reporting job still holds the lock after %d s (%s)" % (self.wait, self.path))
+                time.sleep(5)
+
+    def __exit__(self, *a):
+        try:
+            fcntl.flock(self.f, fcntl.LOCK_UN); self.f.close()
+        except Exception:
+            pass
+
+
+def fs_state(path):
+    while path and not os.path.exists(path):
+        path = os.path.dirname(path)
+    st = os.statvfs(path or "/")
+    free_mb = st.f_bavail * st.f_frsize / 1048576.0
+    pct = 100.0 * st.f_bavail / st.f_blocks if st.f_blocks else 100.0
+    ipct = 100.0 * st.f_favail / st.f_files if st.f_files else 100.0
+    return free_mb, pct, ipct, os.stat(path or "/").st_dev
+
+
+def disk_problems(conf, report_dir):
+    """Every filesystem the job or Grafana writes to must have room. Returns a list of problems (empty = ok)."""
+    min_mb, min_pct, min_ipct = num(conf, "MIN_FREE_MB", 2048), num(conf, "MIN_FREE_PCT", 10), num(conf, "MIN_FREE_INODE_PCT", 10)
+    paths = [report_dir, "/var", "/tmp", conf.get("GRAFANA_DATA_DIR", "/var/lib/grafana")] + [p for p in conf.get("EXTRA_DISK_PATHS", "").split(",") if p]
+    seen, out = set(), []
+    for p in paths:
+        if not p:
+            continue
+        if not os.path.exists(p) and p != report_dir:
+            continue
+        mb, pct, ipct, dev = fs_state(p)          # fs_state walks up to the nearest existing parent, so a not-yet-created report dir is still checked
+        if dev in seen:
+            continue
+        seen.add(dev)
+        if mb < min_mb:
+            out.append("%s: only %d MB free (limit %d MB)" % (p, mb, min_mb))
+        if pct < min_pct:
+            out.append("%s: only %.1f%% free (limit %d%%)" % (p, pct, min_pct))
+        if ipct < min_ipct:
+            out.append("%s: only %.1f%% inodes free (limit %d%%)" % (p, ipct, min_ipct))
+    return out
+
+
+def dir_mb(path):
+    t = 0
+    for r, _, fs in os.walk(path):
+        for f in fs:
+            try:
+                t += os.path.getsize(os.path.join(r, f))
+            except OSError:
+                pass
+    return t / 1048576.0
+
+
+def prune(root, conf, protect=None):
+    """Retention by age, then a hard cap on total size (oldest first). Safe to call at any time, also after failures."""
+    freed = 0
+    days, cap = num(conf, "RETENTION_DAYS", 60), num(conf, "MAX_STORAGE_MB", 300)
+    sets = []
+    for kind in ("daily", "weekly", "monthly"):
+        d = os.path.join(root, kind)
+        if os.path.isdir(d):
+            for n in os.listdir(d):
+                p = os.path.join(d, n)
+                if os.path.isdir(p):
+                    sets.append((os.path.getmtime(p), p))
+    sets.sort()
+    cut = time.time() - days * 86400
+    keep = []
+    for m, p in sets:
+        if m < cut and p != protect:
+            freed += dir_mb(p); shutil.rmtree(p, ignore_errors=True)
+        else:
+            keep.append((m, p))
+    total = dir_mb(root) if os.path.isdir(root) else 0
+    for m, p in keep:
+        if total <= cap:
+            break
+        if p == protect:
+            continue
+        sz = dir_mb(p); shutil.rmtree(p, ignore_errors=True); total -= sz; freed += sz
+    for r, ds, fs in os.walk(root):
+        for f in fs:
+            if f.endswith(".part") or f.endswith(".tmp"):
+                try:
+                    os.remove(os.path.join(r, f))
+                except OSError:
+                    pass
+    return freed
+
+
+def gate(conf, g, wait):
+    """Do not add load while the host or Grafana is busy/unhealthy. Waits up to `wait` seconds. Returns '' when clear, else the reason."""
+    max_load, min_mem = num(conf, "MAX_LOAD_PER_CPU", 1.5), num(conf, "MIN_MEM_MB", 1024)
+    end, why = time.time() + wait, ""
+    while True:
+        why = ""
+        load = float(open("/proc/loadavg").read().split()[0]) / max(1, os.cpu_count() or 1)
+        mem = [int(l.split()[1]) for l in open("/proc/meminfo") if l.startswith("MemAvailable")][0] / 1024.0
+        if load > max_load:
+            why = "load %.2f per CPU is above %.2f" % (load, max_load)
+        elif mem < min_mem:
+            why = "only %d MB memory available (need %d)" % (mem, min_mem)
+        else:
+            try:
+                with urllib.request.urlopen(g.base + "/api/health", timeout=10, context=g.ctx) as r:
+                    if json.load(r).get("database") != "ok":
+                        why = "Grafana health is not ok"
+            except Exception as ex:
+                why = "Grafana health check failed: %s" % ex
+        if not why or time.time() >= end:
+            return why
+        time.sleep(30)
+
+
+# ---------------------------------------------------------------- Grafana API
 class Grafana:
     def __init__(self, conf):
         self.base = conf["GRAFANA_URL"].rstrip("/")
@@ -60,8 +211,7 @@ class Grafana:
         self.ctx = ssl.create_default_context(cafile=ca or None) if self.base.startswith("https") else None
 
     def req(self, path, data=None, timeout=60):
-        r = urllib.request.Request(self.base + path, data=data, headers={"Authorization": "Bearer " + self.tok,
-                                   "Content-Type": "application/json"})
+        r = urllib.request.Request(self.base + path, data=data, headers={"Authorization": "Bearer " + self.tok, "Content-Type": "application/json"})
         return urllib.request.urlopen(r, timeout=timeout, context=self.ctx)
 
     def get_json(self, path, timeout=60):
@@ -85,34 +235,374 @@ def find_zbx_uid(node):
     return None
 
 
-def canary(g, dash_model, item_re):
-    """True/False/None(unknown). A Zabbix query that returns no points = the incident of 16 Nov (all panels N/A)."""
-    uid = find_zbx_uid(dash_model)
-    if not uid:
-        return None, "no Zabbix datasource referenced by the dashboard"
-    q = {"refId": "A", "datasource": {"uid": uid, "type": ZBX_TYPE}, "queryType": "0", "group": {"filter": "/.*/"},
-         "host": {"filter": "/.*/"}, "application": {"filter": ""}, "itemTag": {"filter": ""}, "item": {"filter": item_re},
-         "functions": [{"def": {"name": "sumSeries", "params": []}, "params": []}], "options": {}}
-    body = json.dumps({"from": "now-1h", "to": "now", "queries": [q]}).encode()
+def discover(g, conf, kind):
+    """Dashboards to report = everything in the NOC folder (and sub-folders) minus exclusions. No code change to add one."""
+    explicit = [d.strip() for d in conf.get("DASHBOARDS_" + kind.upper(), "").split(",") if d.strip()]
+    root_uid = conf.get("NOC_FOLDER_UID", "noc")
+    excl = set(d.strip() for d in conf.get("EXCLUDE_DASHBOARDS", "noc-traffic-wall").split(",") if d.strip())
+    skip_tag = conf.get("EXCLUDE_TAG", "no-report")
+    found, folders, todo = {}, [root_uid], [root_uid]
+    while todo and len(folders) < 50:
+        cur = todo.pop()
+        try:
+            for f in g.get_json("/api/folders?parentUid=%s&limit=1000" % urllib.parse.quote(cur)):
+                if f["uid"] not in folders:
+                    folders.append(f["uid"]); todo.append(f["uid"])
+        except Exception:
+            pass                                    # nested folders not available: the top folder is still searched
+    for fu in folders:
+        for d in g.get_json("/api/search?type=dash-db&limit=5000&folderUIDs=%s" % urllib.parse.quote(fu)):
+            found[d["uid"]] = d
+    if explicit:
+        return [(u, (found.get(u) or {}).get("title", u)) for u in explicit], []
+    skipped = []
+    keep = []
+    for u, d in found.items():
+        if u in excl or skip_tag in (d.get("tags") or []):
+            skipped.append(u)
+        else:
+            keep.append((u, d.get("title", u)))
+    keep.sort(key=lambda x: (PREFERRED.index(x[0]) if x[0] in PREFERRED else 99, x[1].lower()))
+    cap = int(num(conf, "MAX_DASHBOARDS", 12))
+    if len(keep) > cap:
+        skipped += [u for u, _ in keep[cap:]]
+        keep = keep[:cap]
+    return keep, skipped
+
+
+# ---------------------------------------------------------------- monitoring data (Zabbix API through the Grafana datasource, Viewer token)
+class DataSourceError(Exception):
+    pass
+
+
+class Zbx:
+    def __init__(self, g, uid):
+        self.g, self.uid, self.calls = g, uid, 0
+        try:
+            self.dsid = g.get_json("/api/datasources/uid/%s" % urllib.parse.quote(uid))["id"]
+        except Exception as ex:
+            raise DataSourceError("cannot read data source %s: %s" % (uid, ex))
+
+    def call(self, method, params):
+        body = json.dumps({"datasourceId": self.dsid, "method": method, "params": params}).encode()
+        self.calls += 1
+        try:
+            with self.g.req("/api/datasources/uid/%s/resources/zabbix-api" % urllib.parse.quote(self.uid), body, timeout=180) as r:
+                res = json.load(r)
+        except urllib.error.HTTPError as ex:
+            try:
+                msg = json.load(ex).get("message", "")
+            except Exception:
+                msg = ""
+            raise DataSourceError("%s: HTTP %d %s" % (method, ex.code, msg[:160]))
+        except Exception as ex:
+            raise DataSourceError("%s: %s" % (method, ex))
+        if isinstance(res, dict) and "result" in res:
+            return res["result"]
+        raise DataSourceError("%s: unexpected answer" % method)
+
+
+def delay_seconds(v):
+    m = re.match(r"^\s*(\d+)\s*([smhd]?)\s*$", str(v or ""))
+    if not m:
+        return 60
+    return max(1, int(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)])
+
+
+def chunks(seq, n):
+    for i in range(0, len(seq), n):
+        yield seq[i:i + n]
+
+
+def trends(z, ids, s, e):
+    out = {}
+    for part in chunks(ids, 40):
+        for r in z.call("trend.get", {"itemids": part, "time_from": int(s.timestamp()), "time_till": int(e.timestamp()) - 1,
+                                      "output": ["itemid", "clock", "num", "value_min", "value_avg", "value_max"]}):
+            out.setdefault(r["itemid"], []).append(r)
+    return out
+
+
+def collect(z, conf, s, e):
+    """Everything the executive email shows. Every number comes from Zabbix; anything not obtainable stays None (shown as N/A)."""
+    secs = (e - s).total_seconds()
+    min_cov = num(conf, "MIN_COVERAGE", 0.90)
+    D = {"status": "OK", "errors": [], "notes": [], "min_cov": min_cov}
+    dev_re = re.compile(conf.get("DEVICE_HOST_REGEX", ".*"), re.I)
+    # --- devices = monitored hosts that own the availability item
+    items = z.call("item.get", {"output": ["itemid", "hostid", "name", "key_", "delay", "status"], "filter": {"key_": conf.get("AVAIL_KEY", "icmpping")},
+                                "monitored": True, "selectHosts": ["hostid", "name"]})
+    items = [i for i in items if i.get("hosts") and dev_re.search(i["hosts"][0]["name"])]
+    tr = trends(z, [i["itemid"] for i in items], s, e)
+    devs = []
+    for i in items:
+        d = delay_seconds(i.get("delay"))
+        exp = secs / d
+        rows = tr.get(i["itemid"], [])
+        n = sum(int(r["num"]) for r in rows)
+        up = sum(int(r["num"]) * float(r["value_avg"]) for r in rows)
+        cov = min(1.0, n / exp) if exp else 0.0
+        down_samples = max(0.0, n - up)
+        rec = {"name": i["hosts"][0]["name"], "coverage": cov, "samples": n, "down_min": down_samples * d / 60.0, "avail": None, "state": ""}
+        if n == 0:
+            rec["state"] = "NO DATA"
+        elif cov >= min_cov:
+            rec["avail"] = 100.0 * up / n
+            rec["state"] = "DOWNTIME" if down_samples >= 0.5 else "UP"
+        else:
+            rec["state"] = "INCOMPLETE DATA"           # some samples exist: downtime we saw is real, availability is not computable
+        devs.append(rec)
+    devs.sort(key=lambda r: r["name"])
+    D["devices"] = devs
+    valid = [r for r in devs if r["avail"] is not None]
+    D["fleet_avail"] = (sum(r["avail"] for r in valid) / len(valid)) if valid else None
+    tot_exp = sum(secs / delay_seconds(i.get("delay")) for i in items)
+    D["coverage_pct"] = (100.0 * sum(r["samples"] for r in devs) / tot_exp) if tot_exp else None
+    if not devs:
+        D["errors"].append("no monitored device with item '%s' was found" % conf.get("AVAIL_KEY", "icmpping"))
+    # --- health (peaks only: no thresholds are invented)
+    D["health"] = []
     try:
-        with g.req("/api/ds/query", body, timeout=120) as r:
-            res = json.load(r)
-        for fr in res.get("results", {}).get("A", {}).get("frames", []):
-            vals = fr.get("data", {}).get("values", [])
-            if len(vals) > 1 and any(v is not None for v in vals[1]):
-                return True, "Zabbix returned data for %s (datasource %s)" % (item_re, uid)
-        return False, "Zabbix returned NO data for %s in the last hour (datasource %s)" % (item_re, uid)
-    except Exception as ex:
-        return False, "Zabbix canary query failed: %s" % ex
+        pats = [p.strip() for p in conf.get("HEALTH_ITEMS", "CPU utilization,Memory utilization").split(",") if p.strip()]
+        hi, seen = [], set()
+        for pat in pats:
+            for i in z.call("item.get", {"output": ["itemid", "name", "units"], "search": {"name": pat}, "monitored": True, "selectHosts": ["hostid", "name"]}):
+                if i["itemid"] not in seen and i.get("hosts") and dev_re.search(i["hosts"][0]["name"]):
+                    seen.add(i["itemid"]); hi.append(i)
+        ht = trends(z, [i["itemid"] for i in hi], s, e)
+        for i in hi:
+            rows = ht.get(i["itemid"], [])
+            if rows:
+                mx = max(rows, key=lambda r: float(r["value_max"]))
+                D["health"].append({"host": i["hosts"][0]["name"], "item": i["name"], "peak": float(mx["value_max"]), "peak_at": int(mx["clock"]),
+                                    "avg": sum(float(r["value_avg"]) * int(r["num"]) for r in rows) / max(1, sum(int(r["num"]) for r in rows))})
+        D["health"].sort(key=lambda r: -r["peak"])
+        D["health_items"] = len(hi)
+    except DataSourceError as ex:
+        D["health"] = None
+        D["errors"].append("health query failed: %s" % ex)
+    # --- circuits (Internet / WAN peak)
+    D["circuits"] = {}
+    try:
+        host_re = re.compile(conf.get("CIRCUIT_HOST_REGEX", "RTR|ROUTER"), re.I)
+        cap = {}
+        for part in conf.get("CIRCUIT_CAPACITY", "").split(";"):
+            if "=" in part:
+                k, v = part.rsplit("=", 1)
+                try:
+                    cap[k.strip().lower()] = float(v)
+                except ValueError:
+                    pass
+        bi = z.call("item.get", {"output": ["itemid", "name"], "search": {"name": "Bits "}, "monitored": True, "selectHosts": ["hostid", "name"]})
+        bt = trends(z, [i["itemid"] for i in bi if re.search(r": Bits (received|sent)$", i["name"])], s, e)
+        for cls, key, dflt in (("Internet", "INTERNET_MATCH", "DIA"), ("WAN", "WAN_MATCH", "MPLS|WAN")):
+            m = re.compile(conf.get(key, dflt), re.I)
+            circ = {}
+            for i in bi:
+                mm = re.match(r"^Interface (.*?\((?:\*+ ?)?(.*?)(?: ?\*+)?\)): Bits (received|sent)$", i["name"])
+                if not mm or not i.get("hosts") or not host_re.search(i["hosts"][0]["name"]) or not m.search(mm.group(1)):
+                    continue
+                rows = bt.get(i["itemid"], [])
+                c = circ.setdefault(i["hosts"][0]["name"] + " / " + mm.group(2).strip(), {"in": None, "out": None, "in_at": 0, "out_at": 0})
+                if rows:
+                    mx = max(rows, key=lambda r: float(r["value_max"]))
+                    k = "in" if mm.group(3) == "received" else "out"
+                    c[k], c[k + "_at"] = float(mx["value_max"]) / 1e6, int(mx["clock"])
+            for name, c in circ.items():
+                peak = max([v for v in (c["in"], c["out"]) if v is not None], default=None)
+                c["peak"] = peak
+                capm = None
+                for k, v in cap.items():
+                    if k in name.lower():
+                        capm = v
+                c["cap"] = capm
+                c["pct"] = (100.0 * peak / capm) if (peak is not None and capm) else None
+            D["circuits"][cls] = circ
+    except DataSourceError as ex:
+        D["circuits"] = None
+        D["errors"].append("circuit query failed: %s" % ex)
+    # --- incidents / threshold violations = Zabbix trigger events (the triggers' own thresholds)
+    D["events"] = None
+    try:
+        ev = z.call("event.get", {"source": 0, "object": 0, "value": 1, "time_from": int(s.timestamp()), "time_till": int(e.timestamp()) - 1,
+                                  "output": ["eventid", "clock", "name", "severity", "r_eventid"], "selectHosts": ["hostid", "name"],
+                                  "sortfield": ["clock", "eventid"], "sortorder": "DESC", "limit": 5000})
+        rid = [x["r_eventid"] for x in ev if x.get("r_eventid") and x["r_eventid"] != "0"]
+        rc = {}
+        for part in chunks(rid, 200):
+            for r in z.call("event.get", {"eventids": part, "output": ["eventid", "clock"]}):
+                rc[r["eventid"]] = int(r["clock"])
+        for x in ev:
+            c0 = int(x["clock"])
+            r = rc.get(x.get("r_eventid"))
+            x["dur_min"] = ((r - c0) / 60.0) if r else None
+            x["open"] = not r
+        D["events"] = ev
+        D["events_capped"] = len(ev) >= 5000
+    except DataSourceError as ex:
+        D["errors"].append("incident query failed: %s" % ex)
+    if D["errors"] and not devs:
+        D["status"] = "FAILED"
+    elif D["errors"]:
+        D["status"] = "PARTIAL"
+    return D
 
 
-def render(g, uid, s, e, retries=3):
+# ---------------------------------------------------------------- executive HTML email
+def fmt(v, suffix="", nd=2):
+    return NA if v is None else ("%.*f%s" % (nd, v, suffix))
+
+
+def mins(v):
+    if v is None:
+        return NA
+    return "%d h %02d min" % (int(v // 60), int(v % 60)) if v >= 60 else "%d min" % int(round(v))
+
+
+def chip(text, color):
+    pal = {"green": ("#e6f4ea", "#137333"), "amber": ("#fef7e0", "#b06000"), "red": ("#fce8e6", "#c5221f"), "grey": ("#eceff1", "#455a64"), "blue": ("#e8f0fe", "#1a56c4")}
+    bg, fg = pal[color]
+    return '<span style="display:inline-block;padding:2px 9px;border-radius:10px;background:%s;color:%s;font-weight:600;font-size:12px">%s</span>' % (bg, fg, esc(text))
+
+
+def table(head, rows, widths=None):
+    h = "".join('<th align="left" style="padding:6px 8px;background:#f1f3f4;border-bottom:1px solid #dadce0;font-size:12px;color:#5f6368">%s</th>' % esc(x) for x in head)
+    b = ""
+    for r in rows:
+        b += "<tr>" + "".join('<td style="padding:6px 8px;border-bottom:1px solid #eee;font-size:13px">%s</td>' % (c if str(c).startswith("<span") else esc(str(c))) for c in r) + "</tr>"
+    if not rows:
+        b = '<tr><td colspan="%d" style="padding:8px;color:#5f6368;font-size:13px">Nothing to report for this period.</td></tr>' % len(head)
+    return '<table width="100%%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;border:1px solid #dadce0"><tr>%s</tr>%s</table>' % (h, b)
+
+
+def kpi(label, value, sub=""):
+    return ('<td width="25%%" valign="top" style="padding:10px 6px;border:1px solid #dadce0;background:#fff"><div style="font-size:11px;color:#5f6368;text-transform:uppercase">%s</div>'
+            '<div style="font-size:22px;font-weight:700;color:#202124;margin-top:4px">%s</div><div style="font-size:11px;color:#5f6368">%s</div></td>') % (esc(label), esc(value), esc(sub))
+
+
+def section(title, inner, note=""):
+    return ('<div style="margin:18px 0 6px;font-size:15px;font-weight:700;color:#202124;border-left:4px solid #1a73e8;padding-left:8px">%s</div>%s%s'
+            % (esc(title), inner, ('<div style="font-size:11px;color:#5f6368;margin-top:4px">%s</div>' % esc(note)) if note else ""))
+
+
+def build_summary(conf, kind, s, e, D, dash_ok, dash_bad, pdfs, skipped, gen):
+    """Returns (status, headline, html, text). status in OK / ATTENTION / INCOMPLETE."""
+    shown_end = (e - timedelta(seconds=1)).strftime("%a %d %b %Y")
+    period = "%s 00:00 - %s 23:59 (Asia/Riyadh)" % (s.strftime("%a %d %b %Y"), shown_end)
+    thr_sev, inc_sev = int(num(conf, "THRESHOLD_MIN_SEVERITY", 2)), int(num(conf, "INCIDENT_MIN_SEVERITY", 4))
+    devs = D.get("devices") or []
+    ev = D.get("events")
+    crit = [x for x in (ev or []) if int(x.get("severity", 0)) >= inc_sev]
+    thr = [x for x in (ev or []) if int(x.get("severity", 0)) >= thr_sev]
+    n_dev, n_valid = len(devs), len([r for r in devs if r["avail"] is not None])
+    n_nodata = len([r for r in devs if r["state"] == "NO DATA"])
+    n_part = len([r for r in devs if r["state"] == "INCOMPLETE DATA"])
+    n_down = len([r for r in devs if r["state"] == "DOWNTIME" or (r["state"] == "INCOMPLETE DATA" and r["down_min"] >= 1)])
+    why_incomplete = []
+    if D["status"] != "OK" or D["errors"]:
+        why_incomplete += D["errors"] or ["monitoring data could not be read"]
+    if n_dev and (n_nodata or n_part):
+        why_incomplete.append("%d device(s) with no data and %d with incomplete data in this period" % (n_nodata, n_part))
+    if D.get("coverage_pct") is not None and D["coverage_pct"] < 100 * D["min_cov"]:
+        why_incomplete.append("overall monitoring coverage is %.1f%%" % D["coverage_pct"])
+    if dash_bad:
+        why_incomplete.append("%d dashboard PDF(s) missing" % len(dash_bad))
+    status = "INCOMPLETE" if why_incomplete else ("ATTENTION" if (crit or n_down) else "OK")
+    if status == "OK":
+        headline, col = "No downtime and no critical incidents recorded", "green"
+    elif status == "ATTENTION":
+        headline, col = "%d device(s) with downtime, %d critical incident(s)" % (n_down, len(crit)), "amber"
+    else:
+        headline, col = "Data incomplete - figures marked N/A are NOT verified", "red"
+    title = {"daily": "Daily", "weekly": "Weekly", "monthly": "Monthly"}[kind]
+    h = ['<html><body style="margin:0;background:#f6f7f9;font-family:Segoe UI,Arial,Helvetica,sans-serif;color:#202124"><table width="100%%" cellpadding="0" cellspacing="0"><tr><td align="center">'
+         '<table width="680" cellpadding="0" cellspacing="0" style="background:#fff;border:1px solid #dadce0"><tr><td style="background:#0b3d91;color:#fff;padding:16px 20px">'
+         '<div style="font-size:12px;opacity:.8">NETWORK OPERATIONS</div><div style="font-size:21px;font-weight:700">Network %s Report</div><div style="font-size:12px;opacity:.9">%s</div></td></tr>'
+         '<tr><td style="padding:16px 20px">' % (title, esc(period))]
+    h.append('<div style="margin-bottom:10px">%s &nbsp;<span style="font-size:14px;font-weight:600">%s</span></div>' % (chip(status, col), esc(headline)))
+    h.append('<table width="100%" cellpadding="0" cellspacing="6" style="border-collapse:separate"><tr>')
+    h.append(kpi("Fleet availability", fmt(D.get("fleet_avail"), "%"), "%d of %d devices with complete data" % (n_valid, n_dev)))
+    h.append(kpi("Devices with downtime", str(n_down) if D.get("devices") is not None and n_dev else NA, "confirmed by ICMP samples"))
+    h.append(kpi("Critical incidents", str(len(crit)) if ev is not None else NA, "severity >= %d" % inc_sev))
+    h.append(kpi("Monitoring coverage", fmt(D.get("coverage_pct"), "%", 1), "samples received / expected"))
+    h.append("</tr></table>")
+    if why_incomplete:
+        h.append('<div style="margin-top:10px;padding:8px 10px;background:#fce8e6;border-left:4px solid #c5221f;font-size:12px"><b>Data quality warnings</b><br>%s</div>' % "<br>".join(esc(x) for x in why_incomplete))
+    # network availability
+    worst = sorted([r for r in devs if r["state"] != "UP"], key=lambda r: (r["avail"] is None, r["avail"] if r["avail"] is not None else 0))[:12]
+    rows = []
+    for r in worst:
+        colr = {"DOWNTIME": "amber", "INCOMPLETE DATA": "grey", "NO DATA": "grey"}[r["state"]]
+        rows.append([r["name"], fmt(r["avail"], "%"), mins(r["down_min"]) if r["state"] != "NO DATA" else NA, "%.0f%%" % (100 * r["coverage"]), chip(r["state"], colr)])
+    h.append(section("Network availability", table(["Device", "Availability", "Confirmed downtime", "Data coverage", "State"], rows),
+                     "Only devices that are not fully up are listed (%d of %d). Availability is computed only when data coverage >= %d%%; otherwise it is N/A, never assumed healthy."
+                     % (len(worst), n_dev, int(100 * D["min_cov"]))))
+    # device health
+    if D.get("health") is None:
+        hb = '<div style="font-size:13px;color:#5f6368">N/A - health query failed.</div>'
+    elif not D["health"]:
+        hb = '<div style="font-size:13px;color:#5f6368">N/A - no CPU/memory items with data were found for this period.</div>'
+    else:
+        hb = table(["Device", "Metric", "Peak", "Average"], [[r["host"], r["item"], "%.1f%%" % r["peak"], "%.1f%%" % r["avg"]] for r in D["health"][:8]])
+    h.append(section("Device health - highest CPU / memory peaks", hb, "Peaks measured in the period. No health thresholds are applied by this report."))
+    # incidents
+    if ev is None:
+        ib = '<div style="font-size:13px;color:#5f6368">N/A - incident data could not be read.</div>'
+    else:
+        top = sorted(crit, key=lambda x: -int(x["clock"]))[:10]
+        ib = table(["Time", "Device", "Problem", "Duration"], [[datetime.fromtimestamp(int(x["clock"]), TZ).strftime("%d %b %H:%M"), (x.get("hosts") or [{"name": "?"}])[0]["name"], x["name"],
+                                                           "still open" if x["open"] else mins(x["dur_min"])] for x in top])
+    h.append(section("Critical incidents", ib, "Zabbix problem events with severity >= %d (%s)%s" % (inc_sev, ["Not classified", "Information", "Warning", "Average", "High", "Disaster"][min(5, inc_sev)],
+                                                                                              "; list capped at 5000 events" if D.get("events_capped") else "")))
+    # circuits
+    cb = ""
+    if D.get("circuits") is None:
+        cb = '<div style="font-size:13px;color:#5f6368">N/A - circuit query failed.</div>'
+    else:
+        rows = []
+        for cls in ("Internet", "WAN"):
+            for name, c in sorted(D["circuits"].get(cls, {}).items()):
+                rows.append([cls, name, fmt(c["in"], " Mb/s", 1), fmt(c["out"], " Mb/s", 1), fmt(c["cap"], " Mb/s", 0) if c["cap"] else NA, fmt(c["pct"], "%", 1)])
+        cb = table(["Class", "Circuit", "Peak in", "Peak out", "Capacity", "Peak utilization"], rows)
+    h.append(section("Internet and WAN - peak utilization", cb, "Peaks are hourly maxima from Zabbix trends. Capacity and utilization stay N/A until circuit capacities are configured (CIRCUIT_CAPACITY); none are assumed."))
+    # threshold violations
+    if ev is None:
+        tb = '<div style="font-size:13px;color:#5f6368">N/A - event data could not be read.</div>'
+    else:
+        cnt = {}
+        for x in thr:
+            k = (x["name"], int(x["severity"]))
+            cnt[k] = cnt.get(k, 0) + 1
+        sevn = ["Not classified", "Information", "Warning", "Average", "High", "Disaster"]
+        tb = table(["Trigger", "Severity", "Events"], [[k[0], sevn[min(5, k[1])], v] for k, v in sorted(cnt.items(), key=lambda kv: -kv[1])[:10]])
+    h.append(section("Threshold violations", tb, "Zabbix trigger events with severity >= %d; the thresholds are those configured in the Zabbix triggers, not set by this report." % thr_sev))
+    # coverage
+    cov_rows = [["Devices expected to report ICMP", n_dev], ["Complete data (>= %d%% coverage)" % int(100 * D["min_cov"]), n_valid], ["Incomplete data", n_part], ["No data", n_nodata],
+                ["Zabbix data source", "ok" if D["status"] == "OK" else ("FAILED" if D["status"] == "FAILED" else "partial: " + "; ".join(D["errors"])[:200])]]
+    h.append(section("Monitoring coverage", table(["Item", "Value"], cov_rows)))
+    # attachments
+    ab = table(["Dashboard", "PDF"], [[t, "attached (%d KB)" % (len(pdfs[u]) // 1024) if u in pdfs else "NOT ATTACHED"] for u, t in dash_ok + dash_bad])
+    h.append(section("Detailed Grafana reports", ab, "Not included: %s" % ", ".join(skipped) if skipped else ""))
+    h.append('<div style="margin-top:16px;font-size:11px;color:#80868b">Generated %s. Source: Zabbix via Grafana. N/A = not verified; missing data is never shown as healthy. Copies are kept on the reporting server.</div>'
+             % esc(gen.strftime("%a %d %b %Y %H:%M (Asia/Riyadh)")))
+    h.append("</td></tr></table></td></tr></table></body></html>")
+    t = ["Network %s Report" % title, period, "STATUS: %s - %s" % (status, headline), "",
+         "Fleet availability: %s (%d of %d devices with complete data)" % (fmt(D.get("fleet_avail"), "%"), n_valid, n_dev),
+         "Devices with downtime: %d   Critical incidents: %s   Monitoring coverage: %s" % (n_down, len(crit) if ev is not None else NA, fmt(D.get("coverage_pct"), "%", 1))]
+    if why_incomplete:
+        t += ["", "DATA QUALITY WARNINGS:"] + ["  - " + x for x in why_incomplete]
+    t += ["", "Detailed PDFs attached: %d of %d." % (len(pdfs), len(dash_ok) + len(dash_bad)), "N/A = not verified; missing data is never shown as healthy."]
+    return status, headline, "".join(h), "\n".join(t)
+
+
+# ---------------------------------------------------------------- PDFs and mail
+def render(g, uid, s, e, timeout=600, retries=3):
     q = urllib.parse.urlencode({"dashUid": uid, "from": int(s.timestamp() * 1000), "to": int(e.timestamp() * 1000),
                                 "timeZone": "Asia/Riyadh", "layout": "grid", "orientation": "landscape"})
     last = ""
     for i in range(1, retries + 1):
         try:
-            with g.req("/api/plugins/%s/resources/report?%s" % (PLUGIN, q), timeout=900) as r:
+            with g.req("/api/plugins/%s/resources/report?%s" % (PLUGIN, q), timeout=timeout) as r:
                 pdf = r.read()
             if pdf[:4] == b"%PDF" and len(pdf) > 20000:
                 return pdf, ""
@@ -127,16 +617,17 @@ def render(g, uid, s, e, retries=3):
     return None, last
 
 
-def send_mail(conf, subject, body, to, attachments=()):
+def send_mail(conf, subject, text, html, to, attachments=()):
     m = EmailMessage()
     m["Subject"], m["From"], m["To"] = subject, conf["MAIL_FROM"], ", ".join(to)
-    m.set_content(body)
+    m.set_content(text)
+    if html:
+        m.add_alternative(html, subtype="html")
     for name, data in attachments:
         m.add_attachment(data, maintype="application", subtype="pdf", filename=name)
     port = int(conf.get("SMTP_PORT", "25") or 25)
     ctx = ssl.create_default_context(cafile=conf.get("CA_BUNDLE") or None)
-    smtp = smtplib.SMTP_SSL(conf["SMTP_HOST"], port, timeout=60, context=ctx) if conf.get("SMTP_SSL", "no") == "yes" \
-        else smtplib.SMTP(conf["SMTP_HOST"], port, timeout=60)
+    smtp = smtplib.SMTP_SSL(conf["SMTP_HOST"], port, timeout=60, context=ctx) if conf.get("SMTP_SSL", "no") == "yes" else smtplib.SMTP(conf["SMTP_HOST"], port, timeout=60)
     with smtp:
         if conf.get("SMTP_STARTTLS", "no") == "yes":
             smtp.starttls(context=ctx)
@@ -145,143 +636,210 @@ def send_mail(conf, subject, body, to, attachments=()):
         smtp.send_message(m)
 
 
-def cleanup(root, days):
-    cut = time.time() - days * 86400
-    for kind in ("daily", "weekly", "monthly"):
-        d = os.path.join(root, kind)
-        if os.path.isdir(d):
-            for n in os.listdir(d):
-                p = os.path.join(d, n)
-                if os.path.isdir(p) and os.path.getmtime(p) < cut:
-                    for f in os.listdir(p):
-                        os.remove(os.path.join(p, f))
-                    os.rmdir(p)
-
-
+# ---------------------------------------------------------------- commands
 def cmd_check(conf):
     ok = True
     g = Grafana(conf)
     try:
         g.get_json("/api/user")
-        say(6, "check: Grafana reachable, service-account token accepted")
+        say(6, "check: Grafana reachable, token accepted")
     except Exception as ex:
         say(3, "check: Grafana/token FAILED: %s" % ex)
         return 1
-    uids = [d.strip() for d in conf.get("DASHBOARDS_DAILY", DEFAULT_DASH).split(",") if d.strip()]
-    first = None
-    for u in uids:
-        try:
-            m = g.get_json("/api/dashboards/uid/" + u)
-            first = first or m.get("dashboard")
-            say(6, "check: dashboard %s present: %s" % (u, m["dashboard"].get("title")))
-        except urllib.error.HTTPError as ex:
+    state = conf.get("STATE_DIR", "/var/lib/grafana-reporting")
+    root = conf.get("REPORT_DIR", state + "/reports")
+    dp = disk_problems(conf, root)
+    for p in dp:
+        say(4, "check: DISK: " + p)
+    ok = ok and not dp
+    if not dp:
+        say(6, "check: disk and inode headroom ok on every guarded filesystem")
+    why = gate(conf, g, 0)
+    say(6 if not why else 4, "check: load/memory/Grafana gate: %s" % (why or "clear"))
+    try:
+        dl, sk = discover(g, conf, "daily")
+        say(6, "check: %d dashboard(s) will be reported: %s%s" % (len(dl), ", ".join(u for u, _ in dl), ("; excluded: " + ", ".join(sk)) if sk else ""))
+        if not dl:
             ok = False
-            say(4, "check: dashboard %s NOT FOUND (HTTP %d); it will be reported as N/A, never skipped silently" % (u, ex.code))
-    if first:
-        c, why = canary(g, first, conf.get("CANARY_ITEM", "/ICMP ping/"))
-        say(6 if c else 4, "check: canary: %s" % why)
-        ok = ok and bool(c)
+        uid = None
+        for u, _ in dl:
+            uid = find_zbx_uid(g.get_json("/api/dashboards/uid/" + u)["dashboard"])
+            if uid:
+                break
+        z = Zbx(g, uid)
+        now = datetime.now(TZ)
+        s, e, _ = window("daily", now)
+        D = collect(z, conf, s, e)
+        say(6 if D["status"] == "OK" else 4, "check: Zabbix API via Grafana: status=%s devices=%d coverage=%s errors=%s" % (D["status"], len(D["devices"]), fmt(D.get("coverage_pct"), "%", 1), D["errors"] or "none"))
+        ok = ok and D["status"] == "OK" and bool(D["devices"])
+    except Exception as ex:
+        ok = False
+        say(3, "check: data layer FAILED: %s" % ex)
     if conf.get("SMTP_HOST") and conf.get("MAIL_TO"):
         try:
-            with smtplib.SMTP(conf["SMTP_HOST"], int(conf.get("SMTP_PORT", "25") or 25), timeout=20) as s:
-                s.noop()
+            with smtplib.SMTP(conf["SMTP_HOST"], int(conf.get("SMTP_PORT", "25") or 25), timeout=20) as sm:
+                sm.noop()
             say(6, "check: SMTP %s reachable" % conf["SMTP_HOST"])
         except Exception as ex:
             ok = False
             say(4, "check: SMTP not reachable: %s" % ex)
     else:
-        say(4, "check: SMTP_HOST/MAIL_TO not set: reports will be saved but not mailed")
+        say(4, "check: SMTP_HOST/MAIL_TO not set: reports are saved but not mailed")
     return 0 if ok else 1
+
+
+def run(kind, conf, a):
+    now = datetime.now(TZ)
+    if a.date:
+        now = datetime.strptime(a.date, "%Y-%m-%d").replace(tzinfo=TZ, hour=6)
+    s, e, label = window(kind, now)
+    state = conf.get("STATE_DIR", "/var/lib/grafana-reporting")
+    root = conf.get("REPORT_DIR", state + "/reports")
+    out = os.path.join(root, kind, label)
+    to = [x.strip() for x in (a.to or conf.get("MAIL_TO", "")).split(",") if x.strip()]
+    title = {"daily": "Daily", "weekly": "Weekly", "monthly": "Monthly"}[kind]
+    shown_end = (e - timedelta(seconds=1)).strftime("%d %b %Y")
+    subject = "Network %s Report - %s" % (title, s.strftime("%d %b %Y") if kind == "daily" else ("%s to %s" % (s.strftime("%d %b"), shown_end) if kind == "weekly" else s.strftime("%B %Y")))
+    period = "%s to %s (Asia/Riyadh)" % (s.strftime("%a %d %b %Y 00:00"), shown_end + " 23:59")
+    mail_ok = bool(to) and not a.no_send and bool(conf.get("SMTP_HOST"))
+    say(6, "REPORT_STATUS=START type=%s period=%s..%s" % (kind, s.isoformat(), e.isoformat()))
+
+    def fail(reason, status="FAILED"):
+        say(3, "REPORT_STATUS=%s type=%s period=%s reason=%s" % (status, kind, label, reason))
+        if mail_ok:
+            try:
+                send_mail(conf, "[%s] %s" % (status, subject), "The %s network report for %s was NOT produced.\n\nReason: %s\n\nNo partial report was sent.\nCheck: journalctl -u network-report@%s\n"
+                          % (kind, period, reason, kind), None, to)
+            except Exception as ex:
+                say(3, "REPORT_STATUS=FAILED could not mail the failure notice: %s" % ex)
+        return 1
+
+    g = Grafana(conf)
+    try:
+        lock = Lock(conf.get("LOCK_FILE", state + "/report.lock"), int(num(conf, "LOCK_WAIT", 3600)))
+        lock.__enter__()
+    except Fail as ex:
+        return fail(str(ex), "SKIPPED")
+    try:
+        # 1. storage guard: first free what we own, then refuse to start if the host is still short of space
+        freed = prune(root, conf)
+        dp = disk_problems(conf, root)
+        if dp:
+            return fail("storage guard: " + "; ".join(dp) + " (nothing was rendered; freed %d MB of old reports)" % freed, "SKIPPED")
+        # 2. load/memory gate
+        why = gate(conf, g, int(num(conf, "GATE_WAIT", 900)))
+        if why:
+            return fail("not started, to protect live monitoring: " + why, "SKIPPED")
+        # 3. dashboards (auto-discovered)
+        try:
+            dl, skipped = discover(g, conf, kind)
+        except Exception as ex:
+            return fail("cannot list dashboards in the NOC folder: %s" % ex)
+        if not dl:
+            return fail("no dashboards found in folder '%s' (after exclusions)" % conf.get("NOC_FOLDER_UID", "noc"))
+        models = {}
+        for u, t in dl:
+            try:
+                models[u] = g.get_json("/api/dashboards/uid/" + u)["dashboard"]
+            except Exception as ex:
+                models[u] = None
+                say(4, "dashboard %s unavailable: %s" % (u, ex))
+        # 4. data validation (real monitoring data in the reporting period)
+        zuid = next((find_zbx_uid(m) for m in models.values() if m and find_zbx_uid(m)), None)
+        if zuid:
+            try:
+                D = collect(Zbx(g, zuid), conf, s, e)
+            except DataSourceError as ex:
+                D = {"status": "FAILED", "errors": ["Zabbix data source unreachable: %s" % ex], "devices": [], "fleet_avail": None, "coverage_pct": None, "min_cov": num(conf, "MIN_COVERAGE", 0.9),
+                     "health": None, "circuits": None, "events": None}
+        else:
+            D = {"status": "FAILED", "errors": ["no Zabbix data source referenced by the dashboards"], "devices": [], "fleet_avail": None, "coverage_pct": None,
+                 "min_cov": num(conf, "MIN_COVERAGE", 0.9), "health": None, "circuits": None, "events": None}
+        say(6 if D["status"] == "OK" else 4, "data: status=%s devices=%d coverage=%s errors=%s" % (D["status"], len(D["devices"]), fmt(D.get("coverage_pct"), "%", 1), D["errors"] or "none"))
+        if D["status"] == "FAILED" and conf.get("DATA_STRICT", "yes") == "yes":
+            return fail("monitoring data unavailable (%s) - refusing to send a report full of N/A" % "; ".join(D["errors"]))
+        # 5. PDFs, one at a time, re-checking disk and load before each
+        pdfs, ok_list, bad_list = {}, [], []
+        t0 = time.time()
+        if not a.no_pdf:
+            os.makedirs(out, exist_ok=True)
+            for u, t in dl:
+                if not models[u]:
+                    bad_list.append((u, t)); continue
+                if time.time() - t0 > num(conf, "JOB_TIMEOUT", 5400):
+                    say(4, "job time limit reached; remaining dashboards skipped"); bad_list.append((u, t)); continue
+                dp = disk_problems(conf, root)
+                why = gate(conf, g, 300) if not dp else ""
+                if dp or why:
+                    say(4, "dashboard %s skipped: %s" % (u, "; ".join(dp) or why)); bad_list.append((u, t)); continue
+                left = num(conf, "JOB_TIMEOUT", 5400) - (time.time() - t0)
+                pdf, err = render(g, u, s, e, timeout=max(30, min(num(conf, "RENDER_TIMEOUT", 600), left)), retries=int(num(conf, "RENDER_RETRIES", 3)))
+                if pdf is None:
+                    say(4, "dashboard %s not rendered: %s" % (u, err)); bad_list.append((u, t)); continue
+                name = "Network_%s_%s_%s.pdf" % (title, label, u.replace("noc-", ""))
+                tmp = os.path.join(out, name + ".part")
+                with open(tmp, "wb") as f:
+                    f.write(pdf)
+                os.replace(tmp, os.path.join(out, name))
+                pdfs[u] = pdf
+                ok_list.append((u, t)); say(6, "rendered %s (%d KB)" % (name, len(pdf) // 1024))
+                time.sleep(num(conf, "SLEEP_BETWEEN", 5))
+        else:
+            ok_list = [x for x in dl if models[x[0]]]
+        # 6. executive email
+        status, headline, html, text = build_summary(conf, kind, s, e, D, ok_list, bad_list, pdfs, skipped, datetime.now(TZ))
+        if a.html:
+            with open(a.html, "w") as f:
+                f.write(html)
+        names = {u: "Network_%s_%s_%s.pdf" % (title, label, u.replace("noc-", "")) for u in pdfs}
+        att, size, omitted = [], 0, []
+        for u, p in pdfs.items():
+            if size + len(p) > num(conf, "MAX_MAIL_MB", 20) * 1048576:
+                omitted.append(names[u]); continue
+            att.append((names[u], p)); size += len(p)
+        if omitted:
+            text += "\nNot attached (mail size limit; saved on the server in %s): %s" % (out, ", ".join(omitted))
+        if not att and not a.no_pdf and ok_list:
+            status = "INCOMPLETE"
+        if mail_ok:
+            try:
+                send_mail(conf, subject + ("" if status in ("OK", "ATTENTION") else " [INCOMPLETE]"), text, html, to, att)
+                say(6, "mailed to %s" % ", ".join(to))
+            except Exception as ex:
+                return fail("report saved in %s but the email could not be sent: %s" % (out, ex))
+        else:
+            say(6, "not mailed (%s)" % ("--no-send" if a.no_send else "no recipient/SMTP configured"))
+        final = "OK" if status in ("OK", "ATTENTION") else "PARTIAL"
+        say(6 if final == "OK" else 4, "REPORT_STATUS=%s type=%s period=%s report_status=%s pdfs=%d missing=%d" % (final, kind, label, status, len(pdfs), len(bad_list)))
+        return 0 if final == "OK" else 2
+    finally:
+        try:                                    # cleanup runs on success, failure and exceptions alike
+            freed = prune(root, conf, protect=out)
+            if freed:
+                say(6, "cleanup: freed %d MB" % freed)
+        except Exception as ex:
+            say(4, "cleanup failed: %s" % ex)
+        lock.__exit__()
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("kind", choices=["daily", "weekly", "monthly", "check"])
+    ap.add_argument("kind", choices=["daily", "weekly", "monthly", "check", "data"])
+    ap.add_argument("kind2", nargs="?", choices=["daily", "weekly", "monthly"])
     ap.add_argument("--to")
     ap.add_argument("--no-send", action="store_true")
-    ap.add_argument("--force", action="store_true", help="send even if the Zabbix canary fails")
-    ap.add_argument("--date", help="pretend today is YYYY-MM-DD (Riyadh) when computing the window")
+    ap.add_argument("--no-pdf", action="store_true")
+    ap.add_argument("--html")
+    ap.add_argument("--date", help="pretend today is YYYY-MM-DD (Riyadh)")
     a = ap.parse_args()
+    signal.signal(signal.SIGTERM, lambda *x: sys.exit(143))      # systemctl stop / timeout: still run the cleanup in `finally` and release the lock
     conf = load_conf(CONF)
     if a.kind == "check":
         return cmd_check(conf)
-    now = datetime.now(TZ)
-    if a.date:
-        now = datetime.strptime(a.date, "%Y-%m-%d").replace(tzinfo=TZ, hour=6)
-    s, e, label = window(a.kind, now)
-    root = conf.get("REPORT_DIR", "/var/lib/grafana-reporting/reports")
-    out = os.path.join(root, a.kind, label)
-    os.makedirs(out, exist_ok=True)
-    to = [x.strip() for x in (a.to or conf.get("MAIL_TO", "")).split(",") if x.strip()]
-    say(6, "REPORT_STATUS=START type=%s period=%s..%s (Asia/Riyadh)" % (a.kind, s.isoformat(), e.isoformat()))
-    g = Grafana(conf)
-    uids = [d.strip() for d in conf.get("DASHBOARDS_" + a.kind.upper(), conf.get("DASHBOARDS_DAILY", DEFAULT_DASH)).split(",") if d.strip()]
-    title = {"daily": "Daily", "weekly": "Weekly", "monthly": "Monthly"}[a.kind]
-    shown_end = (e - timedelta(seconds=1)).strftime("%d %b %Y")
-    period = s.strftime("%a %d %b %Y 00:00") + " to " + shown_end + " 23:59 (Asia/Riyadh)"
-    subject = "Network %s Report - %s" % (title, s.strftime("%d %b %Y") if a.kind == "daily" else
-                                          ("%s to %s" % (s.strftime("%d %b"), shown_end) if a.kind == "weekly" else s.strftime("%B %Y")))
-
-    def fail(reason, code=1):
-        say(3, "REPORT_STATUS=FAILED type=%s period=%s reason=%s" % (a.kind, label, reason))
-        if to and not a.no_send and conf.get("SMTP_HOST"):
-            try:
-                send_mail(conf, "[FAILED] " + subject, "The %s network report for %s was NOT produced.\n\nReason: %s\n\n"
-                          "No partial report was sent. Check: journalctl -u network-report@%s\n" % (a.kind, period, reason, a.kind), to)
-            except Exception as ex:
-                say(3, "REPORT_STATUS=FAILED could not mail the failure notice: %s" % ex)
-        return code
-
-    models = {}
-    for u in uids:
-        try:
-            models[u] = g.get_json("/api/dashboards/uid/" + u)["dashboard"]
-        except Exception as ex:
-            models[u] = None
-            say(4, "dashboard %s unavailable: %s" % (u, ex))
-    have = [m for m in models.values() if m]
-    if not have:
-        return fail("none of the configured dashboards can be read (token expired? Grafana down?)")
-    c, why = canary(g, have[0], conf.get("CANARY_ITEM", "/ICMP ping/"))
-    say(6 if c else 4, "canary: %s" % why)
-    if c is False and conf.get("CANARY_STRICT", "yes") == "yes" and not a.force:
-        return fail(why + " - refusing to send a report full of N/A")
-    pdfs, problems = [], []
-    for u in uids:
-        if not models[u]:
-            problems.append("%s: dashboard not found or not readable - NOT in this report (N/A)" % u)
-            continue
-        pdf, err = render(g, u, s, e)
-        if pdf is None:
-            problems.append("%s: could not be rendered (%s) - NOT in this report (N/A)" % (u, err))
-            continue
-        name = "Network_%s_%s_%s.pdf" % (title, label, u.replace("noc-", ""))
-        with open(os.path.join(out, name), "wb") as f:
-            f.write(pdf)
-        pdfs.append((name, pdf))
-        say(6, "rendered %s (%d KB)" % (name, len(pdf) // 1024))
-    if not pdfs:
-        return fail("; ".join(problems))
-    body = ["Network %s Report" % title, "Period: " + period, "Generated: " + datetime.now(TZ).strftime("%a %d %b %Y %H:%M (Asia/Riyadh)"), "",
-            "Attached:"] + ["  - %s (%d KB)" % (n, len(d) // 1024) for n, d in pdfs]
-    if problems:
-        body += ["", "WARNING - incomplete report:"] + ["  - " + p for p in problems]
-    if c is not True:
-        body += ["", "WARNING - data check: " + why]
-    body += ["", "Notes: SLA targets and circuit capacities are shown as N/A until verified. Missing monitoring data is shown as",
-             "UNKNOWN/N/A, never as healthy. Copies are kept on the reporting server."]
-    status = "OK" if not problems and c is True else "PARTIAL"
-    if to and not a.no_send:
-        try:
-            send_mail(conf, subject + ("" if status == "OK" else " [INCOMPLETE]"), "\n".join(body), to, pdfs)
-            say(6, "mailed to %s" % ", ".join(to))
-        except Exception as ex:
-            return fail("PDFs saved in %s but the email could not be sent: %s" % (out, ex))
-    else:
-        say(6, "not mailed (%s); PDFs are in %s" % ("--no-send" if a.no_send else "no recipient configured", out))
-    cleanup(root, int(conf.get("RETENTION_DAYS", "120")))
-    say(6 if status == "OK" else 4, "REPORT_STATUS=%s type=%s period=%s files=%d problems=%d" % (status, a.kind, label, len(pdfs), len(problems)))
-    return 0 if status == "OK" else 2
+    if a.kind == "data":
+        a.no_send = a.no_pdf = True
+        a.kind = a.kind2 or "daily"
+    return run(a.kind, conf, a)
 
 
 if __name__ == "__main__":

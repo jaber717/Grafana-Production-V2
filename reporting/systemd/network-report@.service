@@ -1,16 +1,26 @@
 [Unit]
-Description=Network %i report (Grafana PDF by email)
+Description=Network %i report (Grafana PDF + executive summary by email)
 After=network-online.target grafana-server.service
+Wants=network-online.target
 
 [Service]
 Type=oneshot
 User=grafana-report
 Group=grafana-report
+Slice=netreporting.slice
 Environment=NETWORK_REPORT_CONF=@ETC@/reporting.conf
-ExecStart=/usr/local/bin/network-report %i
-TimeoutStartSec=3600
+ExecStart=@BIN@/network-report %i
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=60%
+MemoryMax=512M
+TasksMax=64
+TimeoutStartSec=3h
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=@STATE@/reports
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+ReadWritePaths=@STATE@
